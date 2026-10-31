@@ -88,6 +88,14 @@ int readmaze(const char* mazefile, int* levels, int* w, int* h, char** maze,
                     mazefile, rn, rw, rh);
             return 1;
         }
+        /* Cap dimensions so the int-sized allocation arithmetic below can
+           never overflow; no shipped maze exceeds 100 levels of 512x512. */
+        if ((rw > 512) || (rh > 512) || (rn > 100)) {
+            fprintf(stderr,
+                    "%s: dimension specification %d %dx%d is too large\n",
+                    mazefile, rn, rw, rh);
+            return 1;
+        }
         *levels = rn;
         *h      = rh;
         *w      = rw;

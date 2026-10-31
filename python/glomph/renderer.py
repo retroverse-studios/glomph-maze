@@ -6,11 +6,12 @@ Completely separated from game logic.
 
 from __future__ import annotations
 
+import contextlib
 import curses
 from typing import TYPE_CHECKING
 
 from .entities import GhostState
-from .game import GamePhase, SpeedConfig
+from .game import GamePhase
 
 if TYPE_CHECKING:
     from .game import GameState
@@ -76,13 +77,15 @@ def render(stdscr: curses.window, state: GameState) -> None:
 
     # Check terminal size
     if max_y < maze.height + 3 or max_x < maze.width:
-        _draw_str(stdscr, 0, 0, f"Terminal too small ({max_x}x{max_y}). Need {maze.width}x{maze.height + 3}.", COLOR_TEXT)
+        _draw_str(
+            stdscr, 0, 0, f"Terminal too small ({max_x}x{max_y}). Need {maze.width}x{maze.height + 3}.", COLOR_TEXT
+        )
         stdscr.refresh()
         return
 
     # Draw score bar
     score_text = f" SCORE: {state.score:>6}  LIVES: {'● ' * state.lives}  LEVEL: {state.level} "
-    _draw_str(stdscr, offset_y, offset_x, score_text[:maze.width].ljust(maze.width), COLOR_SCORE)
+    _draw_str(stdscr, offset_y, offset_x, score_text[: maze.width].ljust(maze.width), COLOR_SCORE)
 
     # Draw maze
     maze_y = offset_y + 2
@@ -116,7 +119,7 @@ def render(stdscr: curses.window, state: GameState) -> None:
                 else:
                     _draw_ch(stdscr, gy, gx, "ω", COLOR_GHOST_BLUE | curses.A_BOLD)
             elif ghost.state == GhostState.EYES:
-                _draw_ch(stdscr, gy, gx, "\"", COLOR_GHOST_EYES)
+                _draw_ch(stdscr, gy, gx, '"', COLOR_GHOST_EYES)
             else:
                 color = GHOST_COLOR_MAP.get(ghost.color_index, COLOR_GHOST_RED)
                 _draw_ch(stdscr, gy, gx, "Ω", color | curses.A_BOLD)
@@ -156,22 +159,18 @@ def render(stdscr: curses.window, state: GameState) -> None:
     if bottom_y < max_y:
         speed_pct = int((1.0 - (state.speed.hero_tick - 0.04) / 0.26) * 100)
         dots_text = f" DOTS: {state.dots_eaten}/{state.total_dots}  SPD:{speed_pct:>3}%  Q=Quit P=Pause +/-=Speed "
-        _draw_str(stdscr, bottom_y, offset_x, dots_text[:maze.width].ljust(maze.width), COLOR_TEXT)
+        _draw_str(stdscr, bottom_y, offset_x, dots_text[: maze.width].ljust(maze.width), COLOR_TEXT)
 
     stdscr.refresh()
 
 
 def _draw_ch(stdscr: curses.window, y: int, x: int, ch: str, color: int) -> None:
     """Safely draw a character at a position."""
-    try:
+    with contextlib.suppress(curses.error):  # Off-screen
         stdscr.addstr(y, x, ch, curses.color_pair(color & 0xFF) | (color & ~0xFF))
-    except curses.error:
-        pass  # Off-screen
 
 
 def _draw_str(stdscr: curses.window, y: int, x: int, text: str, color: int) -> None:
     """Safely draw a string at a position."""
-    try:
+    with contextlib.suppress(curses.error):
         stdscr.addstr(y, x, text, curses.color_pair(color & 0xFF) | (color & ~0xFF))
-    except curses.error:
-        pass

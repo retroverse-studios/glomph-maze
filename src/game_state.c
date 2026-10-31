@@ -285,11 +285,11 @@ void gamereset(void) {
     sprite_register[GHOST_SCORE]       = SPRITE_200;
     sprite_register_frame[GHOST_SCORE] = 0;
 
-    hero_dir                    = dirhero;
-    sprite_register[HERO]       = SPRITE_HERO + ((hero_dir == MYMAN_LEFT) ? 4
-                                                 : (hero_dir == MYMAN_RIGHT) ? 12
-                                                 : (hero_dir == MYMAN_DOWN) ? 16
-                                                                            : 0);
+    hero_dir              = dirhero;
+    sprite_register[HERO] = SPRITE_HERO + ((hero_dir == MYMAN_LEFT)    ? 4
+                                           : (hero_dir == MYMAN_RIGHT) ? 12
+                                           : (hero_dir == MYMAN_DOWN)  ? 16
+                                                                       : 0);
     sprite_register_frame[HERO] = 0;
     sprite_register_x[HERO]     = (int)XHERO;
     sprite_register_y[HERO]     = (int)YHERO;

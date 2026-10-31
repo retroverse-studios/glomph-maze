@@ -16,10 +16,10 @@ EXTRA_LIFE_SCORES = [10000, 50000]
 # Scatter/chase wave timing (in ticks): scatter, chase, scatter, chase, ...
 # Classic Pac-Man: 7s scatter, 20s chase, 7s, 20s, 5s, 20s, 5s, then chase forever
 SCATTER_CHASE_WAVES = [
-    (70, 200),   # 7s scatter, 20s chase
+    (70, 200),  # 7s scatter, 20s chase
     (70, 200),
     (50, 200),
-    (50, 0),     # Final: 5s scatter then permanent chase
+    (50, 0),  # Final: 5s scatter then permanent chase
 ]
 
 
@@ -35,10 +35,14 @@ class GamePhase(Enum):
 class SpeedConfig:
     """Game speed settings. All values in seconds per tick."""
 
-    hero_tick: float = 0.12    # How often hero moves (higher = slower)
-    ghost_base: float = 0.14   # Ghost base tick rate
+    hero_tick: float = 0.12  # How often hero moves (higher = slower)
+    ghost_base: float = 0.14  # Ghost base tick rate
     fright_tick: float = 0.18  # Ghost speed when frightened
-    eyes_tick: float = 0.06    # Ghost eyes speed (fast return)
+    eyes_tick: float = 0.06  # Ghost eyes speed (fast return)
+
+    def move_every(self, seconds_per_move: float) -> int:
+        """Convert a seconds-per-move rate into hero ticks per move."""
+        return max(1, round(seconds_per_move / self.hero_tick))
 
     @classmethod
     def slow(cls) -> SpeedConfig:
@@ -70,6 +74,7 @@ class GameState:
     total_dots: int = 0
     ready_timer: int = 30
     tick_number: int = 0
+    extra_lives_awarded: set[int] = field(default_factory=set)
     speed: SpeedConfig = field(default_factory=SpeedConfig)
 
     # Scatter/chase wave tracking
@@ -129,6 +134,45 @@ def create_game(maze: Maze, speed: SpeedConfig | None = None) -> GameState:
     return state
 
 
+def next_level(state: GameState, mazes: list[Maze]) -> GameState:
+    """Advance to the next maze in the file, keeping score/lives.
+
+    Caller guarantees `state.level` (1-based) indexes an existing next
+    maze in `mazes`.
+    """
+    fresh = create_game(mazes[state.level], speed=state.speed)
+    fresh.score = state.score
+    fresh.lives = state.lives
+    fresh.level = state.level + 1
+    fresh.extra_lives_awarded = set(state.extra_lives_awarded)
+    return fresh
+
+
+def _check_collisions(state: GameState, events: list[str]) -> bool:
+    """Resolve hero/ghost overlaps. Returns True if the hero died.
+
+    Scatter ghosts are just as deadly as hunting ones — scatter only
+    changes where a ghost is heading.
+    """
+    for ghost in state.ghosts:
+        if ghost.row == state.hero.row and ghost.col == state.hero.col:
+            if ghost.state == GhostState.FRIGHTENED:
+                ghost.state = GhostState.EYES
+                idx = min(state.ghosts_eaten_combo, len(GHOST_SCORE_SEQUENCE) - 1)
+                points = GHOST_SCORE_SEQUENCE[idx]
+                state.score += points
+                state.ghosts_eaten_combo += 1
+                events.append(f"eat_ghost:{points}")
+            elif ghost.state in (GhostState.HUNTING, GhostState.SCATTER):
+                state.lives -= 1
+                state.hero.alive = False
+                state.phase = GamePhase.DYING
+                state.phase_timer = 15
+                events.append("death")
+                return True
+    return False
+
+
 def tick(state: GameState) -> list[str]:
     """Advance the game by one tick. Returns list of events."""
     events: list[str] = []
@@ -176,6 +220,11 @@ def tick(state: GameState) -> list[str]:
             ghost.make_frightened(PELLET_DURATION)
         events.append("pellet")
 
+    # Hero may have stepped onto a ghost — resolve before ghosts move
+    # (also catches hero/ghost swaps that post-move checks would miss).
+    if _check_collisions(state, events):
+        return events
+
     # Check win condition
     if state.maze.dot_count <= 0:
         state.phase = GamePhase.WON
@@ -185,39 +234,34 @@ def tick(state: GameState) -> list[str]:
     # Update scatter/chase waves
     _update_scatter_chase(state)
 
-    # Move ghosts with personality AI
+    # Move ghosts with personality AI (speeds from SpeedConfig)
     blinky = state.ghosts[0] if state.ghosts else None
     for ghost in state.ghosts:
-        ghost.update(
-            state.maze,
-            state.hero.row,
-            state.hero.col,
-            state.hero.direction,
-            blinky=blinky,
-            tick_number=state.tick_number,
-        )
+        if ghost.state == GhostState.FRIGHTENED:
+            every = state.speed.move_every(state.speed.fright_tick)
+        else:
+            every = state.speed.move_every(state.speed.ghost_base)
+        # Eyes return at double speed when eyes_tick allows two steps/tick.
+        steps = 2 if (ghost.state == GhostState.EYES and state.speed.eyes_tick * 2 <= state.speed.hero_tick) else 1
+        for _ in range(steps):
+            ghost.update(
+                state.maze,
+                state.hero.row,
+                state.hero.col,
+                state.hero.direction,
+                blinky=blinky,
+                tick_number=state.tick_number,
+                move_every=every,
+            )
 
-    # Check collisions
-    for ghost in state.ghosts:
-        if ghost.row == state.hero.row and ghost.col == state.hero.col:
-            if ghost.state == GhostState.FRIGHTENED:
-                ghost.state = GhostState.EYES
-                idx = min(state.ghosts_eaten_combo, len(GHOST_SCORE_SEQUENCE) - 1)
-                points = GHOST_SCORE_SEQUENCE[idx]
-                state.score += points
-                state.ghosts_eaten_combo += 1
-                events.append(f"eat_ghost:{points}")
-            elif ghost.state == GhostState.HUNTING:
-                state.lives -= 1
-                state.hero.alive = False
-                state.phase = GamePhase.DYING
-                state.phase_timer = 15
-                events.append("death")
-                return events
+    # Check collisions after ghost movement too
+    if _check_collisions(state, events):
+        return events
 
-    # Check extra lives
+    # Extra lives: each threshold awards once, however large the jump was.
     for threshold in EXTRA_LIFE_SCORES:
-        if state.score >= threshold > state.score - 10:
+        if state.score >= threshold and threshold not in state.extra_lives_awarded:
+            state.extra_lives_awarded.add(threshold)
             state.lives += 1
             events.append("extra_life")
 

@@ -7,20 +7,18 @@ synthesized tones for a richer experience.
 
 from __future__ import annotations
 
+import contextlib
 import curses
+import importlib
 import math
 import struct
 import wave
 from io import BytesIO
-from typing import TYPE_CHECKING
+from typing import Any
 
-_sa = None
-try:
-    import simpleaudio as sa  # type: ignore[import-untyped]
-
-    _sa = sa
-except ImportError:
-    pass
+_sa: Any = None
+with contextlib.suppress(ImportError):
+    _sa = importlib.import_module("simpleaudio")
 
 
 def _generate_tone(frequency: float, duration_ms: int, volume: float = 0.3) -> bytes:
@@ -44,38 +42,47 @@ def _generate_tone(frequency: float, duration_ms: int, volume: float = 0.3) -> b
     return buf.getvalue()
 
 
+# Events worth a terminal beep when no audio backend is available.
+_BEEP_EVENTS = {"pellet", "eat_ghost", "death", "won", "extra_life", "start"}
+
+
 class SoundEngine:
-    """Manages game sound effects."""
+    """Manages game sound effects.
+
+    With the optional `simpleaudio` backend, events play synthesized
+    tones; without it, notable events fall back to the terminal beep.
+    """
 
     def __init__(self, enabled: bool = True) -> None:
-        self.enabled = enabled and _sa is not None
-        self._cache: dict[str, object] = {}
+        self.enabled = enabled
+        self._cache: dict[str, Any] = {}
 
     def play(self, event: str) -> None:
-        """Play a sound for a game event."""
+        """Play a sound for a game event (event names may carry `:data`)."""
         if not self.enabled:
             return
+        name = event.split(":", 1)[0]
+        if _sa is None:
+            if name in _BEEP_EVENTS:
+                self.beep()
+            return
 
-        if event not in self._cache:
-            tone = self._get_tone(event)
+        if name not in self._cache:
+            tone = self._get_tone(name)
             if tone is None:
                 return
             try:
-                self._cache[event] = _sa.WaveObject.from_wave_file(BytesIO(tone))  # type: ignore[union-attr]
+                self._cache[name] = _sa.WaveObject.from_wave_file(BytesIO(tone))
             except Exception:
                 return
 
-        try:
-            self._cache[event].play()  # type: ignore[union-attr]
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            self._cache[name].play()
 
     def beep(self) -> None:
         """Simple terminal beep fallback."""
-        try:
+        with contextlib.suppress(curses.error):
             curses.beep()
-        except curses.error:
-            pass
 
     def _get_tone(self, event: str) -> bytes | None:
         """Get tone parameters for an event."""

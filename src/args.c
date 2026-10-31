@@ -246,97 +246,134 @@ void parse_myman_args(int argc, char** argv) {
     unsigned long uli;
 
     while ((i = getopt_long(argc, argv, short_options, long_options,
-                            &option_index)) != -1)
+                            &option_index)) != -1) {
         /* Delegate to helper functions for simple option categories */
         handle_info_options(i, mazefile, spritefile, tilefile);
-    handle_display_options(i);
-    handle_audio_options(i);
-    handle_file_options(i, &mazefile, &spritefile, &tilefile);
-    handle_dump_options(i, &dump_maze, &dump_sprite, &dump_tile);
+        handle_display_options(i);
+        handle_audio_options(i);
+        handle_file_options(i, &mazefile, &spritefile, &tilefile);
+        handle_dump_options(i, &dump_maze, &dump_sprite, &dump_tile);
 
-    /* Handle complex options that need validation or local state */
-    switch (i) {
-    case 'v':
-        defvariant = optarg;
-        break;
-    case 'z':
-        defsize = optarg;
-        break;
-    case 'd': {
-        char garbage;
+        /* Handle complex options that need validation or local state */
+        switch (i) {
+        case 'v':
+            defvariant = optarg;
+            break;
+        case 'z':
+            defsize = optarg;
+            break;
+        case 'd': {
+            char garbage;
 
-        if (sscanf(optarg, "%lu%c", &uli, &garbage) != 1) {
-            fprintf(stderr,
+            if (sscanf(optarg, "%lu%c", &uli, &garbage) != 1) {
+                fprintf(
+                    stderr,
                     "%s: argument to -d must be an unsigned long integer.\n",
                     progname);
-            fflush(stderr), exit(1);
-        }
-        mymandelay = uli;
-        mindelay   = mymandelay / 2;
-        break;
-    }
-    case 'D': {
-        char*       name;
-        const char* value;
-
-        value = "1";
-        name  = strdup(optarg);
-        if (!name) {
-            perror("strdup");
-            fflush(stderr), exit(1);
-        }
-        if (strchr(name, '=')) {
-            *(strchr(name, '=')) = '\0';
-            value                = name + strlen(name) + 1;
-        }
-        if (myman_setenv(name, value)) {
-            perror("setenv");
-            fflush(stderr), exit(1);
-        }
-        {
-            const char* check_value;
-
-            check_value = myman_getenv(name);
-            if (check_value ? strcmp(check_value, value) : *value) {
-                fprintf(
-                    stderr, "setenv: did not preserve value, %s=%s vs %s=%s\n",
-                    name, value, name, check_value ? check_value : "(null)");
                 fflush(stderr), exit(1);
             }
+            mymandelay = uli;
+            mindelay   = mymandelay / 2;
+            break;
         }
-        free((void*)name);
-        break;
-    }
-    case 'g': {
-        const char* tmp_ghosts_endp = NULL;
+        case 'D': {
+            char*       name;
+            const char* value;
 
-        maze_GHOSTS = strtollist(optarg, &tmp_ghosts_endp, &maze_GHOSTS_len);
-        if (!maze_GHOSTS) {
-            perror("-g");
-            fflush(stderr), exit(1);
-        } else if (tmp_ghosts_endp && *tmp_ghosts_endp) {
-            fprintf(stderr, "%s: -g: garbage after argument: %s\n", progname,
-                    tmp_ghosts_endp);
-            fflush(stderr), exit(1);
-        }
-        ghosts_p = 1;
-        break;
-    }
-    case 'l': {
-        char garbage;
+            value = "1";
+            name  = strdup(optarg);
+            if (!name) {
+                perror("strdup");
+                fflush(stderr), exit(1);
+            }
+            if (strchr(name, '=')) {
+                *(strchr(name, '=')) = '\0';
+                value                = name + strlen(name) + 1;
+            }
+            if (myman_setenv(name, value)) {
+                perror("setenv");
+                fflush(stderr), exit(1);
+            }
+            {
+                const char* check_value;
 
-        if (sscanf(optarg, "%lu%c", &uli, &garbage) != 1) {
-            fprintf(stderr, "%s: argument to -l must be an unsigned integer.\n",
-                    progname);
-            fflush(stderr), exit(1);
+                check_value = myman_getenv(name);
+                if (check_value ? strcmp(check_value, value) : *value) {
+                    fprintf(stderr,
+                            "setenv: did not preserve value, %s=%s vs %s=%s\n",
+                            name, value, name,
+                            check_value ? check_value : "(null)");
+                    fflush(stderr), exit(1);
+                }
+            }
+            free((void*)name);
+            break;
         }
-        lives = (int)uli;
-        break;
-    }
-    default:
-        fprintf(stderr, SUMMARY(progname));
-        fflush(stderr), exit(2);
-    }
+        case 'g': {
+            const char* tmp_ghosts_endp = NULL;
+
+            maze_GHOSTS =
+                strtollist(optarg, &tmp_ghosts_endp, &maze_GHOSTS_len);
+            if (!maze_GHOSTS) {
+                perror("-g");
+                fflush(stderr), exit(1);
+            } else if (tmp_ghosts_endp && *tmp_ghosts_endp) {
+                fprintf(stderr, "%s: -g: garbage after argument: %s\n",
+                        progname, tmp_ghosts_endp);
+                fflush(stderr), exit(1);
+            }
+            ghosts_p = 1;
+            break;
+        }
+        case 'l': {
+            char garbage;
+
+            if (sscanf(optarg, "%lu%c", &uli, &garbage) != 1) {
+                fprintf(stderr,
+                        "%s: argument to -l must be an unsigned integer.\n",
+                        progname);
+                fflush(stderr), exit(1);
+            }
+            lives = (int)uli;
+            break;
+        }
+        /* Options fully handled by the helper functions above. */
+        case 'r':
+        case 'R':
+        case 'e':
+        case 'E':
+        case 'a':
+        case 'A':
+        case 'x':
+        case 'X':
+        case 'n':
+        case 'c':
+        case 'B':
+        case 'N':
+        case 'o':
+        case 'p':
+        case '1':
+        case '2':
+        case 'u':
+        case 'U':
+        case 'i':
+        case 'I':
+        case 'b':
+        case 'q':
+        case 'm':
+        case 's':
+        case 't':
+        case 'M':
+        case 'S':
+        case 'T':
+        case 'f':
+        case 'F':
+            break;
+        default:
+            fprintf(stderr, SUMMARY(progname));
+            fflush(stderr), exit(2);
+        }
+    } /* while (getopt_long) */
 
     if (myman_getenv("MYMAN_DEBUG") && *(myman_getenv("MYMAN_DEBUG")) &&
         strcmp(myman_getenv("MYMAN_DEBUG"), "0")) {

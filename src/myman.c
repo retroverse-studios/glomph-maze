@@ -611,47 +611,6 @@ static void init_trans(int use_bullet_for_dots) {
     altcharset_cp437[158] = ascii_cp437[158] = 'P';
 }
 
-/* Runtime user-configurable settings structure */
-typedef struct {
-    /* Display/Rendering settings */
-    int use_raw;     /* Raw character mode (toggle with -r/-R) */
-    int use_raw_ucs; /* Raw UCS/Unicode mode for CJK (toggle with -e/-E) */
-    int use_acs;     /* ACS graphics for borders (toggle with -a/-A) */
-    int use_dim_and_bright;  /* Dim/bright attributes (toggle with -d/-D) */
-    int use_fullwidth;       /* Fullwidth character mode (toggle with -f/-F) */
-    int use_color;           /* Color support (toggle with -c/-C) */
-    int use_bullet_for_dots; /* Bullet instead of dots (toggle with -p/-P) */
-    int use_underline;       /* Underline attribute (toggle with -u/-U) */
-
-    /* Audio settings */
-    int use_sound; /* Sound effects (toggle with -b/-q or 'S' key) */
-
-    /* Internal display settings */
-    int use_idlok; /* Use idlok for scrolling optimization */
-
-    /* Flags to track if user explicitly set these options */
-    int use_acs_p;
-    int use_dim_and_bright_p;
-    int use_color_p;
-    int use_bullet_for_dots_p;
-} myman_settings_t;
-
-/* Global settings instance with defaults */
-static myman_settings_t settings = {.use_raw               = 0,
-                                    .use_raw_ucs           = 0,
-                                    .use_acs               = 1,
-                                    .use_dim_and_bright    = 0,
-                                    .use_fullwidth         = 0,
-                                    .use_color             = 0,
-                                    .use_bullet_for_dots   = 0,
-                                    .use_underline         = 0,
-                                    .use_sound             = 0,
-                                    .use_idlok             = 1,
-                                    .use_acs_p             = 0,
-                                    .use_dim_and_bright_p  = 0,
-                                    .use_color_p           = 0,
-                                    .use_bullet_for_dots_p = 0};
-
 /* Legacy individual variables - now exported for args.c and other modules */
 int use_raw               = 0;
 int use_raw_ucs           = 0;
@@ -1102,7 +1061,7 @@ static void init_pen(void) {
 #ifdef A_REVERSE
                 if (COLOR_PAIRS < 256) {
                     if ((fgansi < bgansi) &&
-                        (!pen[(16 * fgansi) + bgansi] & A_REVERSE)) {
+                        !(pen[(16 * fgansi) + bgansi] & A_REVERSE)) {
                         pen[i] = pen[(16 * fgansi) + bgansi] | A_REVERSE;
                         continue;
                     }
@@ -3116,14 +3075,11 @@ void gamerender(void) {
                         if ((col >= 0) && (col < MY_COLS)) {
                             if (col <= player_anchor) {
                                 int           player_col;
-                                int           player_tile_x;
                                 unsigned char player_tile;
                                 int           tmp, tmp2;
 
                                 player_tile = 0;
                                 player_col  = (player_anchor - col) / tile_w;
-                                player_tile_x =
-                                    tile_w - 1 - (player_anchor - col) % tile_w;
                                 {
                                     player_tile = (player_col > 3) ? 0 : '0';
                                     if (player_col < 3) {
@@ -3178,13 +3134,10 @@ void gamerender(void) {
                             if ((col <= score_anchor) &&
                                 !intermission_running) {
                                 int           score_col;
-                                int           score_tile_x;
                                 unsigned char score_tile;
                                 int           tmp;
 
-                                score_col = (score_anchor - col) / tile_w;
-                                score_tile_x =
-                                    tile_w - 1 - (score_anchor - col) % tile_w;
+                                score_col  = (score_anchor - col) / tile_w;
                                 score_tile = (score_col > 1) ? ' ' : '0';
                                 tmp        = score;
                                 while (score_col) {
@@ -3388,9 +3341,9 @@ void gamerender(void) {
 
                 pause_shown = 1;
                 pause_x     = vcol + (reflect ? r_off : c_off) -
-                          ((MY_COLS - tile_w * (int)strlen(PAUSE) + 1) / 2);
-                pause_y = vline + (reflect ? c_off : r_off) -
-                          ((LINES - tile_h + 1) / 2);
+                              ((MY_COLS - tile_w * (int)strlen(PAUSE) + 1) / 2);
+                pause_y     = vline + (reflect ? c_off : r_off) -
+                              ((LINES - tile_h + 1) / 2);
                 pause_tile =
                     (unsigned long)(unsigned char)msg_pause[pause_x / tile_w];
                 if (tile_used[(unsigned)pause_tile]) {
@@ -3420,10 +3373,10 @@ void gamerender(void) {
                     for (s = 0; s < SPRITE_REGISTERS; s++) {
                         int t, x, y, iseyes;
 
-                        t = ((unsigned)sprite_register[s]) +
-                            ((sprite_register_frame[s] < 0)
-                                 ? (-sprite_register_frame[s])
-                                 : sprite_register_frame[s]);
+                        t      = ((unsigned)sprite_register[s]) +
+                                 ((sprite_register_frame[s] < 0)
+                                      ? (-sprite_register_frame[s])
+                                      : sprite_register_frame[s]);
                         iseyes = ((s == GHOSTEYES(UNGHOSTEYES(s))) &&
                                   (UNGHOSTEYES(s) >= 0) &&
                                   (UNGHOSTEYES(s) < ghosts));

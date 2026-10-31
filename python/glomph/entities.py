@@ -10,8 +10,9 @@ Ghost AI based on the original Pac-Man design:
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
+from typing import ClassVar
 
 from .maze import Maze
 
@@ -33,10 +34,10 @@ class GhostState(Enum):
 
 # Scatter targets — corners of the maze
 SCATTER_TARGETS = [
-    (0, -2),     # Blinky: top-right (offset from width)
-    (0, 2),      # Pinky: top-left
-    (-2, -2),    # Inky: bottom-right (offset from height/width)
-    (-2, 2),     # Clyde: bottom-left
+    (0, -2),  # Blinky: top-right (offset from width)
+    (0, 2),  # Pinky: top-left
+    (-2, -2),  # Inky: bottom-right (offset from height/width)
+    (-2, 2),  # Clyde: bottom-left
 ]
 
 
@@ -62,12 +63,18 @@ class Entity:
     row: int
     col: int
 
+    # Only ghosts may pass through the ghost-house door.
+    can_pass_door: ClassVar[bool] = False
+
     def move(self, direction: Direction, maze: Maze) -> bool:
-        """Try to move in a direction. Returns True if moved."""
+        """Try to move in a direction. Returns True if moved.
+
+        Columns wrap (tunnels); rows never wrap.
+        """
         dr, dc = direction.value
-        new_row = (self.row + dr) % maze.height
+        new_row = self.row + dr
         new_col = (self.col + dc) % maze.width
-        if maze.is_passable(new_row, new_col):
+        if maze.is_passable(new_row, new_col, ghost=self.can_pass_door):
             self.row = new_row
             self.col = new_col
             return True
@@ -84,7 +91,7 @@ class Hero(Entity):
         """Move hero, trying queued direction first."""
         if self.next_direction != Direction.NONE:
             dr, dc = self.next_direction.value
-            new_row = (self.row + dr) % maze.height
+            new_row = self.row + dr
             new_col = (self.col + dc) % maze.width
             if maze.is_passable(new_row, new_col):
                 self.direction = self.next_direction
@@ -96,6 +103,7 @@ class Hero(Entity):
 
 @dataclass
 class Ghost(Entity):
+    can_pass_door: ClassVar[bool] = True
     state: GhostState = GhostState.HUNTING
     direction: Direction = Direction.UP
     home_row: int = 0
@@ -113,17 +121,28 @@ class Ghost(Entity):
         hero_direction: Direction,
         blinky: Ghost | None = None,
         tick_number: int = 0,
+        move_every: int = 2,
     ) -> None:
-        """Move ghost based on its current AI personality and state."""
-        # Ghosts are slower than hero — skip every other tick
-        self.move_counter += 1
-        if self.move_counter % 2 != 0 and self.state != GhostState.EYES:
-            return
+        """Move ghost based on its current AI personality and state.
 
+        `move_every` is the speed control: the ghost moves once per that
+        many ticks (eyes always move every tick). State timers tick on
+        every call regardless of movement.
+        """
         if self.state == GhostState.FRIGHTENED:
             self.frightened_timer -= 1
             if self.frightened_timer <= 0:
                 self.state = GhostState.HUNTING
+        elif self.state == GhostState.SCATTER:
+            self.scatter_timer -= 1
+            if self.scatter_timer <= 0:
+                self.state = GhostState.HUNTING
+
+        self.move_counter += 1
+        if self.state != GhostState.EYES and self.move_counter % max(1, move_every) != 0:
+            return
+
+        if self.state == GhostState.FRIGHTENED:
             self._move_random(maze)
 
         elif self.state == GhostState.EYES:
@@ -132,10 +151,7 @@ class Ghost(Entity):
                 self.state = GhostState.HUNTING
 
         elif self.state == GhostState.SCATTER:
-            self.scatter_timer -= 1
-            if self.scatter_timer <= 0:
-                self.state = GhostState.HUNTING
-            # Move toward scatter corner
+            # Move toward scatter corner (timer already ticked above)
             sr, sc = SCATTER_TARGETS[self.color_index % 4]
             target_r = sr if sr >= 0 else maze.height + sr
             target_c = sc if sc >= 0 else maze.width + sc
@@ -143,9 +159,7 @@ class Ghost(Entity):
 
         else:
             # HUNTING — each ghost has a unique targeting strategy
-            target_r, target_c = self._get_chase_target(
-                maze, hero_row, hero_col, hero_direction, blinky
-            )
+            target_r, target_c = self._get_chase_target(maze, hero_row, hero_col, hero_direction, blinky)
             self._move_toward(maze, target_r, target_c)
 
     def _get_chase_target(
@@ -164,16 +178,16 @@ class Ghost(Entity):
         elif self.color_index == 1:
             # Pinky (pink): Ambush — targets 4 tiles ahead of hero
             dr, dc = hero_direction.value
-            return (hero_row + dr * 4) % maze.height, (hero_col + dc * 4) % maze.width
+            return max(0, min(maze.height - 1, hero_row + dr * 4)), (hero_col + dc * 4) % maze.width
 
         elif self.color_index == 2:
             # Inky (cyan): Flanking — uses vector from Blinky to 2-ahead-of-hero, doubled
             if blinky:
                 dr, dc = hero_direction.value
-                pivot_r = (hero_row + dr * 2) % maze.height
+                pivot_r = max(0, min(maze.height - 1, hero_row + dr * 2))
                 pivot_c = (hero_col + dc * 2) % maze.width
                 # Double the vector from Blinky to the pivot
-                target_r = (2 * pivot_r - blinky.row) % maze.height
+                target_r = max(0, min(maze.height - 1, 2 * pivot_r - blinky.row))
                 target_c = (2 * pivot_c - blinky.col) % maze.width
                 return target_r, target_c
             return hero_row, hero_col
@@ -214,9 +228,9 @@ class Ghost(Entity):
             if d == opposite:
                 continue
             dr, dc = d.value
-            new_row = (self.row + dr) % maze.height
+            new_row = self.row + dr
             new_col = (self.col + dc) % maze.width
-            if maze.is_passable(new_row, new_col):
+            if maze.is_passable(new_row, new_col, ghost=True):
                 dist = _distance_sq(new_row, new_col, target_row, target_col)
                 candidates.append((d, dist))
 
@@ -239,9 +253,9 @@ class Ghost(Entity):
             if d == opposite:
                 continue
             dr, dc = d.value
-            new_row = (self.row + dr) % maze.height
+            new_row = self.row + dr
             new_col = (self.col + dc) % maze.width
-            if maze.is_passable(new_row, new_col):
+            if maze.is_passable(new_row, new_col, ghost=True):
                 options.append(d)
 
         if not options:

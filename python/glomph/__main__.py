@@ -10,6 +10,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import curses
 import sys
 import time
@@ -17,8 +18,8 @@ from pathlib import Path
 
 from . import __version__
 from .entities import Direction
-from .game import GamePhase, GameState, SpeedConfig, create_game, tick
-from .maze import find_mazes, load_maze
+from .game import GamePhase, GameState, SpeedConfig, create_game, next_level, tick
+from .maze import Maze, find_mazes, load_maze
 from .renderer import init_colors, render
 from .sound import SoundEngine
 
@@ -30,15 +31,27 @@ SPEED_PRESETS = {
 
 
 def find_assets_dir() -> Path:
-    """Locate the assets directory relative to the project."""
-    project_root = Path(__file__).parent.parent.parent
-    assets = project_root / "assets"
-    if assets.exists():
-        return assets
+    """Locate the directory containing a `mazes/` subdirectory.
+
+    Order: $GLOMPH_ASSETS, mazes bundled inside the installed package,
+    an `assets/` tree in any parent of this file (source checkout), the
+    current directory, then the checkout default.
+    """
+    import os
+
+    env = os.environ.get("GLOMPH_ASSETS")
+    if env and (Path(env) / "mazes").is_dir():
+        return Path(env)
+    package_dir = Path(__file__).parent
+    if (package_dir / "mazes").is_dir():
+        return package_dir
+    for parent in package_dir.parents:
+        if (parent / "assets" / "mazes").is_dir():
+            return parent / "assets"
     cwd_assets = Path.cwd() / "assets"
-    if cwd_assets.exists():
+    if (cwd_assets / "mazes").is_dir():
         return cwd_assets
-    return assets
+    return package_dir.parent.parent / "assets"
 
 
 def list_mazes(assets_dir: Path) -> None:
@@ -55,12 +68,13 @@ def list_mazes(assets_dir: Path) -> None:
             if levels:
                 m = levels[0]
                 about = m.metadata.about[:55] if m.metadata.about else ""
-                print(f"  {maze_path.stem:<16} {m.width:>2}x{m.height:<2}  {len(levels):>2} lvl  {m.dot_count:>3} dots  {about}")
+                dims = f"{m.width:>2}x{m.height:<2}  {len(levels):>2} lvl  {m.dot_count:>3} dots"
+                print(f"  {maze_path.stem:<16} {dims}  {about}")
         except (ValueError, IndexError):
             print(f"  {maze_path.stem:<16} (parse error)")
 
 
-def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine) -> int:
+def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine, levels: list[Maze]) -> int:
     """Main game loop. Returns final score."""
     stdscr.nodelay(True)
     stdscr.keypad(True)
@@ -93,15 +107,13 @@ def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine) -> in
                 render(stdscr, state)
                 max_y, max_x = stdscr.getmaxyx()
                 msg = " PAUSED - P to resume, Q to quit "
-                try:
+                with contextlib.suppress(curses.error):
                     stdscr.addstr(
                         max_y // 2,
                         (max_x - len(msg)) // 2,
                         msg,
                         curses.A_REVERSE | curses.A_BOLD,
                     )
-                except curses.error:
-                    pass
                 stdscr.refresh()
             continue
 
@@ -154,29 +166,22 @@ def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine) -> in
             sound.play("won")
             stdscr.nodelay(False)
             stdscr.getch()
+            if state.level < len(levels):
+                state = next_level(state, levels)
+                stdscr.nodelay(True)
+                sound.play("start")
+                continue
             return state.score
 
         # Render
         render(stdscr, state)
 
 
-def run(stdscr: curses.window, maze_path: Path, speed: SpeedConfig, sound: SoundEngine) -> int:
-    """Load maze and run the game."""
-    try:
-        levels = load_maze(maze_path)
-    except (ValueError, OSError) as e:
-        curses.endwin()
-        print(f"Error loading maze: {e}", file=sys.stderr)
-        sys.exit(1)
-
-    if not levels:
-        curses.endwin()
-        print(f"No levels found in {maze_path}", file=sys.stderr)
-        sys.exit(1)
-
+def run(stdscr: curses.window, levels: list[Maze], speed: SpeedConfig, sound: SoundEngine) -> int:
+    """Run the game over already-loaded levels."""
     state = create_game(levels[0], speed=speed)
     sound.play("start")
-    return game_loop(stdscr, state, sound)
+    return game_loop(stdscr, state, sound, levels)
 
 
 def main() -> None:
@@ -217,12 +222,21 @@ def main() -> None:
         print(f"Maze not found: {maze_path}", file=sys.stderr)
         sys.exit(1)
 
+    try:
+        levels = load_maze(maze_path)
+    except (ValueError, OSError) as e:
+        print(f"Error loading maze: {e}", file=sys.stderr)
+        sys.exit(1)
+    if not levels:
+        print(f"No levels found in {maze_path}", file=sys.stderr)
+        sys.exit(1)
+
     speed = SPEED_PRESETS[args.speed]()
     sound = SoundEngine(enabled=not args.no_sound)
 
     print(f"Loading {maze_path.stem}... (speed: {args.speed}, +/- to adjust in-game)")
 
-    score = curses.wrapper(lambda stdscr: run(stdscr, maze_path, speed, sound))
+    score = curses.wrapper(lambda stdscr: run(stdscr, levels, speed, sound))
     print(f"\nFinal score: {score}")
 
 

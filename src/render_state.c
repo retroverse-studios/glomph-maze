@@ -25,8 +25,8 @@
 
 #include <curses.h>
 
-#include "utils.h"
 #include "globals.h"
+#include "utils.h"
 
 extern int location_is_suspect;
 

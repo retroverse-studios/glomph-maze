@@ -86,6 +86,12 @@ int readfont(const char* fontfile, int* w, int* h, const char** font, int* used,
                 fontfile);
         return 1;
     }
+    /* Glyph cells are small; cap so rh*rw below cannot overflow int. */
+    if ((rw < 1) || (rh < 1) || (rw > 64) || (rh > 64)) {
+        fprintf(stderr, "%s: glyph dimension %dx%d out of range\n", fontfile,
+                rw, rh);
+        return 1;
+    }
     *w = rw;
     *h = rh;
     for (i = 0; i < 256; i++) {

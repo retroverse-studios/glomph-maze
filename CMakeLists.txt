@@ -3,7 +3,7 @@
 # Based on simple.mk
 
 cmake_minimum_required(VERSION 3.15)
-project(glomph-maze VERSION 0.7.0 LANGUAGES C)
+project(glomph-maze VERSION 0.8.0 LANGUAGES C)
 
 # C standard - upgraded to C17 for modern safety features
 set(CMAKE_C_STANDARD 17)
@@ -91,6 +91,8 @@ macro(add_size_variant name size tiles sprites)
     add_executable(${name} ${COMMON_SOURCES})
     
     target_compile_definitions(${name} PRIVATE
+        MYMANVERSION="${PROJECT_VERSION}"
+        PRIVATEDATADIR="${CMAKE_INSTALL_PREFIX}/share/glomph-maze-${PROJECT_VERSION}"
         MYMANSIZE="${size}"
         TILEDIR="tiles"
         SPRITEDIR="sprites"
@@ -126,16 +128,17 @@ add_custom_target(glomph-maze ALL
     COMMENT "Building glomph-maze (glomph is the default variant)"
 )
 
-# Install data files
-install(DIRECTORY lvl/ DESTINATION share/glomph-maze-${PROJECT_VERSION}/lvl
+# Install data files (paths match TILEDIR/SPRITEDIR/MAZEDIR/SOUNDDIR + PRIVATEDATADIR)
+install(DIRECTORY assets/mazes/ DESTINATION share/glomph-maze-${PROJECT_VERSION}/mazes
     FILES_MATCHING PATTERN "*.txt" PATTERN "*.asc")
-install(DIRECTORY chr/ DESTINATION share/glomph-maze-${PROJECT_VERSION}/chr
+install(DIRECTORY assets/tiles/ DESTINATION share/glomph-maze-${PROJECT_VERSION}/tiles
     FILES_MATCHING PATTERN "*.txt" PATTERN "*.asc")
-install(DIRECTORY spr/ DESTINATION share/glomph-maze-${PROJECT_VERSION}/spr
+install(DIRECTORY assets/sprites/ DESTINATION share/glomph-maze-${PROJECT_VERSION}/sprites
     FILES_MATCHING PATTERN "*.txt" PATTERN "*.asc")
+install(DIRECTORY assets/sounds/ DESTINATION share/glomph-maze-${PROJECT_VERSION}/sounds)
 
 # Install documentation
-install(FILES README.md LICENSE AUTHORS THANKS NEWS CHANGELOG.md
+install(FILES README.md LICENSE AUTHORS CHANGELOG.md
     DESTINATION share/doc/glomph-maze-${PROJECT_VERSION})
 
 # Code quality targets
@@ -157,8 +160,8 @@ if(CLANG_TIDY)
             ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c
             ${CMAKE_CURRENT_SOURCE_DIR}/include/*.h
             --
-            -I${CMAKE_CURRENT_SOURCE_DIR}/inc
-            -I${CMAKE_CURRENT_SOURCE_DIR}/mygetopt
+            -I${CMAKE_CURRENT_SOURCE_DIR}/include
+            -I${CMAKE_CURRENT_SOURCE_DIR}/src/getopt
             ${CURSES_INCLUDE_DIR}
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         COMMENT "Running clang-tidy"
@@ -180,6 +183,28 @@ set_tests_properties(smoke_test_glomph PROPERTIES
 add_test(NAME smoke_test_glomph_xlarge COMMAND glomph-xlarge --help)
 add_test(NAME smoke_test_glomph_small COMMAND glomph-small --help)
 add_test(NAME smoke_test_glomph_tiny COMMAND glomph-tiny --help)
+
+# The default maze must load end-to-end (dump mode exits before gameplay).
+# This catches arg-parsing regressions that help/version smokes cannot.
+add_test(NAME maze_dump_glomph
+    COMMAND glomph -M
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(maze_dump_glomph PROPERTIES
+    PASS_REGULAR_EXPRESSION "maze_data"
+    DEPENDS data_symlinks
+)
+
+# A malformed maze header must be rejected, not crash or hang.
+file(WRITE ${CMAKE_BINARY_DIR}/badmaze.txt "1 99999x99999\n#####\n")
+add_test(NAME bad_maze_glomph
+    COMMAND glomph -M -m badmaze.txt
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(bad_maze_glomph PROPERTIES
+    PASS_REGULAR_EXPRESSION "too large"
+    DEPENDS data_symlinks
+)
 
 # Sanitizer build option
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)

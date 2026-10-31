@@ -59,33 +59,43 @@ class Maze:
     metadata: MazeMetadata = field(default_factory=MazeMetadata)
 
     def at(self, row: int, col: int) -> str:
-        """Get cell type at position, wrapping for tunnels."""
-        row = row % self.height
-        col = col % self.width
-        return self.cell_types[row][col]
+        """Get cell type at position.
+
+        Columns wrap (tunnels connect the left and right edges); rows do
+        not — outside the top/bottom edge is a wall.
+        """
+        if not 0 <= row < self.height:
+            return WALL
+        return self.cell_types[row][col % self.width]
 
     def char_at(self, row: int, col: int) -> str:
         """Get display character at position."""
-        row = row % self.height
-        col = col % self.width
-        return self.grid[row][col]
+        if not 0 <= row < self.height:
+            return " "
+        return self.grid[row][col % self.width]
 
-    def is_passable(self, row: int, col: int) -> bool:
-        """Check if a cell can be walked through."""
+    def is_passable(self, row: int, col: int, *, ghost: bool = False) -> bool:
+        """Check if a cell can be walked through.
+
+        The ghost-house door is passable only to ghosts.
+        """
         cell = self.at(row, col)
-        return cell != WALL
+        if cell == WALL:
+            return False
+        return not (cell == DOOR and not ghost)
 
     def is_wall(self, row: int, col: int) -> bool:
         return self.at(row, col) == WALL
 
     def remove_dot(self, row: int, col: int) -> str | None:
         """Remove and return dot/pellet at position, or None."""
-        cell = self.cell_types[row % self.height][col % self.width]
+        if not 0 <= row < self.height:
+            return None
+        cell = self.cell_types[row][col % self.width]
         if cell in (DOT, PELLET):
-            self.cell_types[row % self.height][col % self.width] = EMPTY
-            self.grid[row % self.height][col % self.width] = " "
-            if cell == DOT:
-                self.dot_count -= 1
+            self.cell_types[row][col % self.width] = EMPTY
+            self.grid[row][col % self.width] = " "
+            self.dot_count -= 1
             return cell
         return None
 
@@ -120,7 +130,7 @@ def _parse_metadata(header_rest: str) -> MazeMetadata:
         elif key == "GAMEOVER":
             meta.gameover_text = value
 
-    for match in re.finditer(r"(\w+)=([\d.]+)", header_rest):
+    for match in re.finditer(r"(\w+)=(-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?)*)", header_rest):
         key, value = match.group(1).upper(), match.group(2)
         if key == "RHERO":
             meta.hero_row = float(value.split(",")[0])
@@ -131,17 +141,17 @@ def _parse_metadata(header_rest: str) -> MazeMetadata:
         elif key == "CGHOST":
             meta.ghost_col = float(value.split(",")[0])
         elif key == "ROGHOST":
-            meta.ghost_row_offset = float(value)
+            meta.ghost_row_offset = float(value.split(",")[0])
         elif key == "COGHOST":
-            meta.ghost_col_offset = float(value)
+            meta.ghost_col_offset = float(value.split(",")[0])
         elif key == "RFRUIT":
             meta.fruit_row = float(value.split(",")[0])
         elif key == "CFRUIT":
             meta.fruit_col = float(value.split(",")[0])
         elif key == "RMSG":
-            meta.msg_row = int(value)
+            meta.msg_row = int(float(value.split(",")[0]))
         elif key == "CMSG":
-            meta.msg_col = int(value)
+            meta.msg_col = int(float(value.split(",")[0]))
 
     return meta
 
@@ -168,6 +178,9 @@ def load_maze(path: Path) -> list[Maze]:
     height = int(header_match.group(3))
     header_rest = header_match.group(4)
 
+    if not (1 <= num_levels <= 100 and 1 <= width <= 512 and 1 <= height <= 512):
+        raise ValueError(f"Maze dimensions too large or invalid: {num_levels} levels of {width}x{height}")
+
     metadata = _parse_metadata(header_rest)
 
     # Parse grid data (starting from line 1)
@@ -181,25 +194,18 @@ def load_maze(path: Path) -> list[Maze]:
 
         for _row in range(height):
             if line_idx >= len(lines):
-                break
+                raise ValueError(f"Truncated maze file: expected {height} rows per level in {path}")
             raw_line = lines[line_idx]
             line_idx += 1
 
             # Pad or truncate to width
-            row_chars: list[str] = []
-            i = 0
-            for ch in raw_line:
-                if i >= width:
-                    break
-                row_chars.append(ch)
-                i += 1
-            while len(row_chars) < width:
-                row_chars.append(" ")
+            row_chars = list(raw_line[:width])
+            row_chars.extend(" " * (width - len(row_chars)))
 
             row_types: list[str] = []
             for ch in row_chars:
                 ct = _classify_char(ch)
-                if ct == DOT:
+                if ct in (DOT, PELLET):
                     dot_count += 1
                 row_types.append(ct)
 
@@ -228,24 +234,32 @@ def load_maze(path: Path) -> list[Maze]:
             hero_r = int(level_meta.hero_row) if level_meta.hero_row > 0 else height * 3 // 4
             # Search outward from center
             center = width // 2
+            found_col = False
             for offset in range(width):
                 for c in (center + offset, center - offset):
-                    if 0 <= c < width and hero_r < len(cell_types):
-                        if cell_types[hero_r][c] in (DOT, EMPTY):
-                            level_meta.hero_col = float(c)
-                            break
-                if level_meta.hero_col != 0.0:
+                    if (
+                        0 <= c < width
+                        and hero_r < len(cell_types)
+                        and cell_types[hero_r][c] in (DOT, EMPTY)
+                    ):
+                        level_meta.hero_col = float(c)
+                        found_col = True
+                        break
+                if found_col:
                     break
 
         # If hero row not set either, search lower half
         if level_meta.hero_row == 0.0:
             for r in range(height - 1, height // 2, -1):
                 for c in range(width):
-                    if r < len(cell_types) and c < len(cell_types[r]):
-                        if cell_types[r][c] in (DOT, EMPTY):
-                            level_meta.hero_row = float(r)
-                            level_meta.hero_col = float(c)
-                            break
+                    if (
+                        r < len(cell_types)
+                        and c < len(cell_types[r])
+                        and cell_types[r][c] in (DOT, EMPTY)
+                    ):
+                        level_meta.hero_row = float(r)
+                        level_meta.hero_col = float(c)
+                        break
                 if level_meta.hero_row != 0.0:
                     break
 

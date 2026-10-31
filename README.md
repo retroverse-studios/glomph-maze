@@ -8,6 +8,12 @@
 
 A revived and renamed fork of [MyMan](http://myman.sourceforge.net/), an unofficial text-based clone of the classic Pac-Man game. Designed for terminal and console environments, with no GUI support. Integrated into a collection of minimal text-based projects.
 
+> Two implementations live here. The Python version in
+> [`python/`](python/README.md) is the one under active development. It
+> installs with pip and plays the same maze files. The C version below
+> is the legacy MyMan engine. We keep it building, installing and
+> running, but new work lands in Python first.
+
 ## Description
 
 Glomph Maze is a fast-paced, curses-based game where you navigate mazes, collect dots, and avoid ghosts. It supports multiple platforms including modern Unix-like systems, DOS, and VMS, emphasizing portability and legacy compatibility.

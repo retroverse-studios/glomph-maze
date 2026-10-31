@@ -422,7 +422,9 @@ extern uint8_t* home_dir;
 #define BIGHERO_LL (BIGHERO_UR + 1)
 #define BIGHERO_LR (BIGHERO_LL + 1)
 /* total sprite register count */
+#ifndef SPRITE_REGISTERS
 #define SPRITE_REGISTERS (BIGHERO_LR + 1)
+#endif
 
 extern uint8_t sprite_register[SPRITE_REGISTERS];
 extern int     sprite_register_frame[SPRITE_REGISTERS];
