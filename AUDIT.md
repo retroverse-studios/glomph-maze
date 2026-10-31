@@ -224,9 +224,15 @@ CI. Python received the full fix pass and is now the documented primary.
   64x64 in the C loaders, with a `bad_maze_glomph` ctest. The parser
   can now be fuzzed through `-M`, which H1 previously blocked.
 - C2: `!(pen[...] & A_REVERSE)` fixed.
-- C3: warning count is zero. Duplicate `SPRITE_REGISTERS` guarded,
-  dead `settings` struct and two unused tile variables removed,
-  clang-format sweep applied.
+- C3: warning count is zero under macOS clang. Duplicate
+  `SPRITE_REGISTERS` guarded, dead `settings` struct and two unused
+  tile variables removed, clang-format sweep applied. Linux GCC still
+  flags legacy implicit-fallthrough and sign-compare sites in
+  `myman.c`; left as warnings (the fallthroughs are intentional
+  upstream code). The first real CI run also exposed a latent Linux
+  build break (glibc hides `fileno` under strict `-std=c17`); fixed
+  with `_POSIX_C_SOURCE`/`_DEFAULT_SOURCE`/`_DARWIN_C_SOURCE` compile
+  definitions and verified in a `gcc:13` container.
 - C4: noted earlier. The loaders still return without `fclose` on some
   error paths. Callers exit immediately, so this stays as recorded
   legacy behaviour rather than churn in the legacy engine.
