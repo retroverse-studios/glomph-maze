@@ -153,3 +153,22 @@ def test_decimal_metadata_does_not_crash(tmp_path: Path) -> None:
     maze = load_maze(write_maze(tmp_path, text))[0]
     assert maze.metadata.hero_row == 1.5
     assert maze.metadata.hero_col == 2
+
+
+def test_header_flags_flip_to_and_colours(tmp_path: Path) -> None:
+    header = '2 5x3~3 FLIP_TO=1 MORTAR_COLORS="\\x02\\x0c" DOT_COLORS="\\x0e"\n'
+    a, b = load_maze(write_maze(tmp_path, header + "#####\n#.o.#\n#####\n" * 2))
+    assert (a.metadata.flags, a.metadata.flip_to) == (3, 1)
+    assert (a.metadata.mortar_color, b.metadata.mortar_color) == (2, 12)
+    assert a.metadata.dot_color == b.metadata.dot_color == 14
+    assert a.metadata.pellets == 1
+
+
+def test_default_maze_is_myman_layout() -> None:
+    from glomph.__main__ import DEFAULT_MAZE, resolve_maze
+
+    assets = Path(__file__).parent.parent.parent / "assets"
+    if not (assets / "mazes").is_dir():
+        pytest.skip("repository assets not present")
+    assert DEFAULT_MAZE == "maze"
+    assert resolve_maze(None, assets).stem == "maze"

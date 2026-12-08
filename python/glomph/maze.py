@@ -125,6 +125,17 @@ class MazeMetadata:
     msg_row: int = 0
     msg_col: int = 0
     ghosts: int = 4
+    # File-wide level sequencing, from the header's ~FLAGS and FLIP_TO.
+    # Bit 0 of flags: change maze only after "intermission" levels rather
+    # than every level. Bit 1: stay on the last maze once it is reached.
+    flags: int = 0
+    flip_to: int = 0
+    # Colours as CGA palette indexes 0-15 (0 = use the default).
+    wall_color: int = 0
+    mortar_color: int = 9
+    dot_color: int = 7
+    pellet_color: int = 0
+    pellets: int = 0  # power pellets in this level
 
 
 @dataclass
@@ -239,7 +250,14 @@ _LIST_KEYS = (
     "RMSG",
     "CMSG",
     "GHOSTS",
+    "FLIP_TO",
 )
+_COLOR_KEYS = {
+    "WALL_COLORS": "wall_color",
+    "MORTAR_COLORS": "mortar_color",
+    "DOT_COLORS": "dot_color",
+    "PELLET_COLORS": "pellet_color",
+}
 
 _WORD_RE = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
 _ESCAPE_RE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|.)", re.S)
@@ -302,7 +320,7 @@ def _parse_header_args(header_rest: str) -> _Header:
     parsed = _Header()
     for match in _WORD_RE.finditer(header_rest):
         key, value = match.group(1).upper(), _unquote(match.group(2))
-        if key in _TEXT_KEYS:
+        if key in _TEXT_KEYS or key in _COLOR_KEYS:
             parsed.text[key] = value
         elif key in _LIST_KEYS:
             try:
@@ -333,6 +351,11 @@ def _level_metadata(header: _Header, level: int, width: int, height: int) -> Maz
     meta.msg_row = msg_row if 0 <= msg_row < height else height // 2
     meta.msg_col = int(header.pick("CMSG", level, 9))
     meta.ghosts = max(1, min(MAX_GHOSTS, int(header.pick("GHOSTS", level, 4))))
+    meta.flip_to = int(header.pick("FLIP_TO", 0, 0))
+    for key, attr in _COLOR_KEYS.items():
+        codes = header.text.get(key)
+        if codes:
+            setattr(meta, attr, ord(codes[level % len(codes)]) & 0x0F)
     return meta
 
 
@@ -348,7 +371,7 @@ def load_maze(path: Path) -> list[Maze]:
     text = path.read_text(encoding="utf-8-sig", errors="replace")
     header, body = _split_header(text)
 
-    header_match = re.match(r"\s*(\d+)\s+(\d+)[xX](\d+)(?:~\d+)?(.*)", header, re.S)
+    header_match = re.match(r"\s*(\d+)\s+(\d+)[xX](\d+)(?:~(\d+))?(.*)", header, re.S)
     if not header_match:
         raise ValueError(f"Invalid maze header: {header[:80]}")
 
@@ -359,7 +382,8 @@ def load_maze(path: Path) -> list[Maze]:
     if not (1 <= num_levels <= MAX_LEVELS and 1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE):
         raise ValueError(f"Maze dimensions too large or invalid: {num_levels} levels of {width}x{height}")
 
-    args = _parse_header_args(header_match.group(4))
+    flags = int(header_match.group(4) or 0)
+    args = _parse_header_args(header_match.group(5))
 
     # The grid is a stream of cells; line breaks carry no meaning.
     cells = [ch for ch in body if ch not in _LINE_BREAKS]
@@ -386,6 +410,8 @@ def load_maze(path: Path) -> list[Maze]:
             cell_types.append(row_types)
 
         meta = _level_metadata(args, level, width, height)
+        meta.flags = flags
+        meta.pellets = sum(row.count(PELLET) for row in cell_types)
 
         maze = Maze(
             width=width,

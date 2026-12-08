@@ -148,7 +148,8 @@ def test_next_level_preserves_score_and_lives(tmp_path: Path) -> None:
     assert advanced.level == 2
     assert advanced.score == 1230
     assert advanced.lives == 2
-    assert advanced.maze is mazes[1]
+    assert advanced.maze_index == 1
+    assert advanced.maze.grid == mazes[1].grid
 
 
 def ghost_cells_moved(tmp_path: Path, ticks: int, **speed: float) -> int:
@@ -216,3 +217,101 @@ def test_fast_ghost_cannot_jump_over_the_hero(tmp_path: Path) -> None:
     state.hero.row, state.hero.col = 1, 3  # two cells away, standing still
     events = tick(state)
     assert "death" in events
+
+
+# ── Level progression, difficulty and fruit (MyMan rules) ──
+
+
+def test_game_never_runs_out_of_mazes(tmp_path: Path) -> None:
+    from glomph.game import next_maze_index
+
+    mazes = load(tmp_path, "3 5x3 FLIP_TO=1\n" + "#####\n#.  #\n#####\n" * 3)
+    # Every level changes maze; after the last, back to FLIP_TO.
+    assert [next_maze_index(i, 1, mazes) for i in range(3)] == [1, 2, 1]
+
+
+def test_flag_bit0_changes_maze_only_after_intermission_levels(tmp_path: Path) -> None:
+    from glomph.game import is_intermission_level, next_maze_index
+
+    mazes = load(tmp_path, "2 5x3~1\n" + "#####\n#.  #\n#####\n" * 2)
+    assert [lvl for lvl in range(1, 15) if is_intermission_level(lvl)] == [2, 5, 9, 13]
+    assert next_maze_index(0, 1, mazes) == 0
+    assert next_maze_index(0, 2, mazes) == 1
+
+
+def test_flag_bit1_stays_on_the_last_maze(tmp_path: Path) -> None:
+    from glomph.game import next_maze_index
+
+    mazes = load(tmp_path, "2 5x3~2\n" + "#####\n#.  #\n#####\n" * 2)
+    assert next_maze_index(1, 1, mazes) == 1
+
+
+def test_replayed_maze_has_its_dots_back(tmp_path: Path) -> None:
+    mazes = load(tmp_path, "1 5x3\n#####\n#.. #\n#####\n")
+    state = create_game(mazes[0])
+    state.maze.remove_dot(1, 1)
+    again = next_level(state, mazes)
+    assert again.maze.dot_count == 2
+    assert again.level == 2
+
+
+def test_each_level_is_faster_and_frightens_for_less(tmp_path: Path) -> None:
+    from glomph.game import fright_seconds
+
+    rows = ("o" + "." * 27 + "\n") * 4 + ("#" * 28 + "\n") * 27
+    maze = load(tmp_path, "1 28x31\n" + rows)[0]
+    assert maze.metadata.pellets == 4
+    assert fright_seconds(maze, 1) == 7.0
+    assert fright_seconds(maze, 3) == 5.0
+    assert fright_seconds(maze, 8) == 0.0
+    state = create_game(maze)
+    later = next_level(state, [maze])
+    assert later.speed.hero_tick < state.speed.hero_tick
+    ratio = later.speed.ghost_speed(GhostState.HUNTING) / state.speed.ghost_speed(GhostState.HUNTING)
+    assert abs(ratio - 1) < 1e-9  # everything speeds up together
+
+
+def test_game_speed_tops_out_at_double() -> None:
+    from glomph.game import level_speed_factor
+
+    assert level_speed_factor(1) == 1.0
+    assert 1.005 < level_speed_factor(2) < 1.007
+    assert level_speed_factor(500) == 2.0
+
+
+def test_fruit_appears_after_its_share_of_dots_and_scores(tmp_path: Path) -> None:
+    from glomph.game import FRUIT_SCORES
+
+    wall = "#" * 32
+    row = "#" + "." * 30 + "#"
+    text = f"1 32x3 RFRUIT=1.5 CFRUIT=20.5 RHERO=1.5 CHERO=1.5\n{wall}\n{row}\n{wall}\n"
+    state = playing(tmp_path, text)
+    state.ghosts = []
+    state.hero.row, state.hero.col = 1, 1
+    state.maze.remove_dot(1, 1)
+    state.dots_eaten = 1
+    state.hero.direction = Direction.RIGHT
+    events: list[str] = []
+    for _ in range(19):
+        events += tick(state)
+    # 70/244 of 30 dots is 8: the fruit came out on the 8th dot, and the
+    # hero walked over it at column 20.
+    assert "fruit_appears" in events
+    assert f"fruit:{FRUIT_SCORES[0]}" in events
+    assert state.fruit_timer == 0
+    assert state.fruit_score_timer > 0
+
+
+def test_fruit_value_rises_with_level() -> None:
+    from glomph.game import FRUIT_SCORES, fruit_index
+
+    values = [FRUIT_SCORES[fruit_index(lvl)] for lvl in (1, 2, 3, 4, 5, 13, 20)]
+    assert values == [100, 300, 500, 500, 700, 5000, 5000]
+
+
+def test_lives_and_ghost_count_options_carry_across_levels(tmp_path: Path) -> None:
+    mazes = load(tmp_path, "1 5x3\n#####\n#.  #\n#####\n")
+    state = create_game(mazes[0], lives=5, ghost_count=2)
+    assert state.lives == 5
+    assert len(state.ghosts) == 2
+    assert len(next_level(state, mazes).ghosts) == 2

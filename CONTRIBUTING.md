@@ -184,7 +184,7 @@ See existing files for examples.
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the same BSD 2-Clause License that covers the project. See [LICENSE](LICENSE) for details.
+By contributing, you agree that your contributions will be licensed under the same MIT licence that covers the project. See [LICENSE](LICENSE) for details.
 
 ---
 

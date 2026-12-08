@@ -1,33 +1,49 @@
 """Glomph Maze entry point.
 
 Usage:
-    python -m glomph                     # Play with default maze
-    python -m glomph path/to/maze.txt    # Play with specific maze
-    python -m glomph --list              # List available mazes
-    python -m glomph --speed slow        # Play at slower speed
+    glomph                     # Play MyMan's default maze
+    glomph pac                 # Play a shipped maze by name
+    glomph path/to/maze.txt    # Play a maze file
+    glomph --list              # List available mazes
+    glomph --credits           # Credits and licence
 """
 
 from __future__ import annotations
 
 import argparse
-import contextlib
 import curses
+import os
 import sys
 import time
 from pathlib import Path
 
-from . import __version__
+from . import CREDITS, CREDITS_SHORT, __version__
 from .entities import Direction
 from .game import GamePhase, GameState, SpeedConfig, create_game, next_level, tick
 from .maze import Maze, find_mazes, load_maze
-from .renderer import init_colors, render
+from .renderer import SIZES, View, init_colors, render
+from .scores import best_score, high_scores, record_score, scores_path
 from .sound import SoundEngine
+
+DEFAULT_MAZE = "maze"  # MyMan's own default layout
 
 SPEED_PRESETS = {
     "slow": SpeedConfig.slow,
     "normal": SpeedConfig.normal,
     "fast": SpeedConfig.fast,
 }
+
+MOVE_KEYS = {
+    curses.KEY_UP: Direction.UP,
+    curses.KEY_DOWN: Direction.DOWN,
+    curses.KEY_LEFT: Direction.LEFT,
+    curses.KEY_RIGHT: Direction.RIGHT,
+    **{ord(k): Direction.UP for k in "wWkK8"},
+    **{ord(k): Direction.DOWN for k in "sSjJ2"},
+    **{ord(k): Direction.LEFT for k in "aAhH4"},
+    **{ord(k): Direction.RIGHT for k in "dDlL6"},
+}
+ESC = 27
 
 
 def find_assets_dir() -> Path:
@@ -37,8 +53,6 @@ def find_assets_dir() -> Path:
     an `assets/` tree in any parent of this file (source checkout), the
     current directory, then the checkout default.
     """
-    import os
-
     env = os.environ.get("GLOMPH_ASSETS")
     if env and (Path(env) / "mazes").is_dir():
         return Path(env)
@@ -74,170 +88,201 @@ def list_mazes(assets_dir: Path) -> None:
             print(f"  {maze_path.stem:<16} (parse error)")
 
 
-def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine, levels: list[Maze]) -> int:
-    """Main game loop. Returns final score."""
+def print_scores(maze: str) -> None:
+    table = high_scores(maze)
+    if not table:
+        print(f"No high scores yet for {maze}.")
+        return
+    print(f"High scores for {maze}:\n")
+    for place, s in enumerate(table, start=1):
+        print(f"  {place:>2}. {s.score:>7}  level {s.level:<3} {s.day}")
+
+
+def wait_for_key(stdscr: curses.window) -> int:
+    stdscr.nodelay(False)
+    key = stdscr.getch()
+    stdscr.nodelay(True)
+    return key
+
+
+def handle_key(key: int, state: GameState, sound: SoundEngine, view: View, stdscr: curses.window) -> bool:
+    """Act on one key press. Returns False when the player quits."""
+    if view.overlay in ("help", "info"):
+        view.overlay = None  # any key closes an information page
+        return True
+    if key in (ord("q"), ord("Q")):
+        return False
+    if key in (ord("p"), ord("P"), ESC):
+        view.overlay = None if view.overlay == "paused" else "paused"
+    elif key == ord("?"):
+        view.overlay = "help"
+    elif key == ord("!"):
+        view.overlay = "info"
+    elif key in (ord("m"), ord("M")):
+        sound.enabled = not sound.enabled
+        view.sound_on = sound.enabled
+    elif key in (ord("c"), ord("C")):
+        view.use_color = not view.use_color
+    elif key in (ord("z"), ord("Z")):
+        view.size = SIZES[(SIZES.index(view.size) + 1) % len(SIZES)]
+    elif key in (ord("r"), ord("R"), 12):  # R or Ctrl-L: redraw
+        stdscr.clear()
+    elif key in (ord("+"), ord("=")):
+        state.speed.set_hero_tick(state.speed.hero_tick - 0.02)
+    elif key in (ord("-"), ord("_")):
+        state.speed.set_hero_tick(state.speed.hero_tick + 0.02)
+    elif key in MOVE_KEYS and not view.overlay:
+        state.hero.next_direction = MOVE_KEYS[key]
+    return True
+
+
+def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine, levels: list[Maze], view: View) -> GameState:
+    """Main game loop. Returns the final state."""
     stdscr.nodelay(True)
     stdscr.keypad(True)
     curses.curs_set(0)
     init_colors()
 
-    paused = False
     last_tick = time.monotonic()
 
     while True:
-        now = time.monotonic()
-
-        # Input — drain all pending keys
-        key = -1
+        # Act on every pending key, so a quick turn is not lost.
         while True:
             try:
-                k = stdscr.getch()
+                key = stdscr.getch()
             except curses.error:
                 break
-            if k == -1:
+            if key == -1:
                 break
-            key = k  # Keep the last key pressed
+            if not handle_key(key, state, sound, view, stdscr):
+                return state
 
-        if key == ord("q") or key == ord("Q"):
-            return state.score
-
-        if key == ord("p") or key == ord("P"):
-            paused = not paused
-            if paused:
-                render(stdscr, state)
-                max_y, max_x = stdscr.getmaxyx()
-                msg = " PAUSED - P to resume, Q to quit "
-                with contextlib.suppress(curses.error):
-                    stdscr.addstr(
-                        max_y // 2,
-                        (max_x - len(msg)) // 2,
-                        msg,
-                        curses.A_REVERSE | curses.A_BOLD,
-                    )
-                stdscr.refresh()
-            continue
-
-        if paused:
+        if view.overlay:
+            render(stdscr, state, view)
             time.sleep(0.05)
+            last_tick = time.monotonic()
             continue
 
-        # Speed controls
-        if key == ord("+") or key == ord("="):
-            state.speed.set_hero_tick(state.speed.hero_tick - 0.02)
-        elif key == ord("-") or key == ord("_"):
-            state.speed.set_hero_tick(state.speed.hero_tick + 0.02)
-
-        # Direction input
-        if key == curses.KEY_UP or key == ord("k") or key == ord("w"):
-            state.hero.next_direction = Direction.UP
-        elif key == curses.KEY_DOWN or key == ord("j") or key == ord("s"):
-            state.hero.next_direction = Direction.DOWN
-        elif key == curses.KEY_LEFT or key == ord("h") or key == ord("a"):
-            state.hero.next_direction = Direction.LEFT
-        elif key == curses.KEY_RIGHT or key == ord("l") or key == ord("d"):
-            state.hero.next_direction = Direction.RIGHT
-
-        # Tick at the configured rate
-        elapsed = now - last_tick
-        if elapsed < state.tick_rate:
+        now = time.monotonic()
+        if now - last_tick < state.tick_rate:
             time.sleep(0.01)  # Small sleep to avoid busy-wait
             continue
-
         last_tick = now
 
-        # Update
-        events = tick(state)
+        for event in tick(state):
+            sound.play(event)
 
-        # Sound
-        for event in events:
-            base_event = event.split(":")[0]
-            sound.play(base_event)
-
-        # Terminal states
         if state.phase == GamePhase.GAME_OVER:
-            render(stdscr, state)
-            sound.play("death")
-            stdscr.nodelay(False)
-            stdscr.getch()
-            return state.score
+            render(stdscr, state, view)
+            time.sleep(1.0)
+            curses.flushinp()
+            wait_for_key(stdscr)
+            return state
 
         if state.phase == GamePhase.WON:
-            render(stdscr, state)
-            sound.play("won")
-            stdscr.nodelay(False)
-            stdscr.getch()
-            if state.level < len(levels):
-                state = next_level(state, levels)
-                stdscr.nodelay(True)
-                sound.play("start")
-                continue
-            return state.score
+            render(stdscr, state, view)
+            time.sleep(1.5)
+            curses.flushinp()
+            # Mazes repeat when the file runs out, faster each time.
+            state = next_level(state, levels)
+            sound.play("start")
+            last_tick = time.monotonic()
+            continue
 
-        # Render
-        render(stdscr, state)
+        render(stdscr, state, view)
 
 
-def run(stdscr: curses.window, levels: list[Maze], speed: SpeedConfig, sound: SoundEngine) -> int:
-    """Run the game over already-loaded levels."""
-    state = create_game(levels[0], speed=speed)
-    sound.play("start")
-    return game_loop(stdscr, state, sound, levels)
+def resolve_maze(name: str | None, assets_dir: Path) -> Path:
+    if name:
+        path = Path(name)
+        return path if path.exists() else assets_dir / "mazes" / f"{name}.txt"
+    default = assets_dir / "mazes" / f"{DEFAULT_MAZE}.txt"
+    if default.exists():
+        return default
+    mazes = find_mazes(assets_dir)
+    if not mazes:
+        print(f"No mazes found in {assets_dir / 'mazes'}", file=sys.stderr)
+        sys.exit(1)
+    return mazes[0]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="glomph",
-        description="Glomph Maze - Terminal Pac-Man",
+        description="Glomph Maze - a terminal maze-chase game, based on MyMan.",
+        epilog="In-game keys: arrows/WASD/HJKL move, P pause, ? help, Q quit.",
     )
-    parser.add_argument("maze", nargs="?", help="Maze name or path (default: first available)")
-    parser.add_argument("--list", action="store_true", help="List available mazes")
+    parser.add_argument("maze", nargs="?", help=f"maze name or file (default: {DEFAULT_MAZE})")
+    parser.add_argument("--list", action="store_true", help="list available mazes")
     parser.add_argument(
         "--speed",
-        choices=["slow", "normal", "fast"],
+        choices=list(SPEED_PRESETS),
         default="normal",
-        help="Game speed preset (default: normal). Use +/- in-game to fine-tune.",
+        help="game speed preset (default: normal); +/- adjusts in game",
     )
-    parser.add_argument("--no-sound", action="store_true", help="Disable sound effects")
+    parser.add_argument("--lives", type=int, default=3, metavar="N", help="lives to start with (default: 3)")
+    parser.add_argument("--ghosts", type=int, metavar="N", help="number of ghosts, 1-16 (default: the maze's own)")
+    parser.add_argument(
+        "--size", choices=SIZES, default="auto", help="cell size: small is two columns per cell, tiny is one"
+    )
+    parser.add_argument("--no-color", action="store_true", help="play without colour")
+    parser.add_argument("--no-sound", action="store_true", help="disable sound effects")
+    parser.add_argument("--scores", action="store_true", help="show high scores for the maze and exit")
+    parser.add_argument("--credits", action="store_true", help="show credits and licence and exit")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args()
 
-    assets_dir = find_assets_dir()
+    if args.credits:
+        print(CREDITS)
+        return
 
+    assets_dir = find_assets_dir()
     if args.list:
         list_mazes(assets_dir)
         return
 
-    if args.maze:
-        maze_path = Path(args.maze)
-        if not maze_path.exists():
-            maze_path = assets_dir / "mazes" / f"{args.maze}.txt"
-    else:
-        mazes = find_mazes(assets_dir)
-        if not mazes:
-            print(f"No mazes found in {assets_dir / 'mazes'}", file=sys.stderr)
-            sys.exit(1)
-        maze_path = mazes[0]
-
+    maze_path = resolve_maze(args.maze, assets_dir)
     if not maze_path.exists():
         print(f"Maze not found: {maze_path}", file=sys.stderr)
         sys.exit(1)
+    if args.scores:
+        print_scores(maze_path.stem)
+        return
+    if args.lives < 1 or (args.ghosts is not None and not 1 <= args.ghosts <= 16):
+        parser.error("--lives must be at least 1 and --ghosts between 1 and 16")
 
     try:
         levels = load_maze(maze_path)
     except (ValueError, OSError) as e:
         print(f"Error loading maze: {e}", file=sys.stderr)
         sys.exit(1)
-    if not levels:
-        print(f"No levels found in {maze_path}", file=sys.stderr)
-        sys.exit(1)
 
     speed = SPEED_PRESETS[args.speed]()
     sound = SoundEngine(enabled=not args.no_sound)
+    view = View(
+        size=args.size,
+        use_color=not args.no_color,
+        best=best_score(maze_path.stem),
+        sound_on=sound.enabled,
+        maze_name=maze_path.stem,
+        level_count=len(levels),
+        credits=CREDITS_SHORT,
+    )
+    state = create_game(levels[0], speed=speed, lives=args.lives, ghost_count=args.ghosts)
 
-    print(f"Loading {maze_path.stem}... (speed: {args.speed}, +/- to adjust in-game)")
+    def run(stdscr: curses.window) -> GameState:
+        if hasattr(curses, "set_escdelay"):
+            curses.set_escdelay(25)  # make Esc respond at once
+        sound.play("start")
+        return game_loop(stdscr, state, sound, levels, view)
 
-    score = curses.wrapper(lambda stdscr: run(stdscr, levels, speed, sound))
-    print(f"\nFinal score: {score}")
+    final = curses.wrapper(run)
+    print(f"\nFinal score: {final.score}  (level {final.level})")
+    place = record_score(maze_path.stem, final.score, final.level)
+    if place == 1:
+        print(f"New high score for {maze_path.stem}!")
+    elif place:
+        print(f"Number {place} on the {maze_path.stem} high-score table ({scores_path()}).")
 
 
 if __name__ == "__main__":

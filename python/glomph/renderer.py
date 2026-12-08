@@ -8,46 +8,97 @@ from __future__ import annotations
 
 import contextlib
 import curses
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .cp437 import UDLR
 from .entities import GhostState
-from .game import MAX_HERO_TICK, MIN_HERO_TICK, GamePhase
+from .game import MAX_HERO_TICK, MIN_HERO_TICK, GamePhase, fruit_index
 from .maze import DOOR, DOT, EMPTY, PELLET, WALL, ZAP_DOWN, ZAP_LEFT, ZAP_RIGHT, ZAP_TYPES, ZAP_UP, to_cp437
 
 if TYPE_CHECKING:
     from .game import GameState
 
-# Color pair IDs
-COLOR_WALL = 1
-COLOR_DOT = 2
-COLOR_PELLET = 3
-COLOR_HERO = 4
-COLOR_GHOST_RED = 5
-COLOR_GHOST_PINK = 6
-COLOR_GHOST_CYAN = 7
-COLOR_GHOST_ORANGE = 8
-COLOR_GHOST_BLUE = 9
-COLOR_GHOST_EYES = 10
-COLOR_TEXT = 11
-COLOR_SCORE = 12
+# ── Colours ─────────────────────────────────────────────────────────────
+# Maze headers give colours as indexes into MyMan's 16-colour CGA-style
+# palette (src/myman.c pen_pal, components 0-1000).
+PALETTE = [
+    (0, 0, 0),  # 0 black
+    (0, 0, 867),  # 1 blue
+    (0, 718, 0),  # 2 green
+    (0, 867, 867),  # 3 cyan
+    (867, 589, 277),  # 4 brown
+    (1000, 128, 589),  # 5 magenta
+    (1000, 718, 277),  # 6 salmon
+    (1000, 718, 589),  # 7 light yellow
+    (400, 400, 400),  # 8 grey
+    (128, 128, 867),  # 9 light blue
+    (589, 1000, 0),  # 10 light green
+    (0, 1000, 867),  # 11 light cyan
+    (1000, 0, 0),  # 12 light red
+    (980, 701, 847),  # 13 pink
+    (1000, 1000, 0),  # 14 yellow
+    (867, 867, 867),  # 15 light grey
+]
+# Fallback for 8-colour terminals: (curses colour, bold).
+_BASIC = [
+    (curses.COLOR_WHITE, False),
+    (curses.COLOR_BLUE, False),
+    (curses.COLOR_GREEN, False),
+    (curses.COLOR_CYAN, False),
+    (curses.COLOR_YELLOW, False),
+    (curses.COLOR_MAGENTA, False),
+    (curses.COLOR_RED, False),
+    (curses.COLOR_WHITE, False),
+    (curses.COLOR_WHITE, False),
+    (curses.COLOR_BLUE, True),
+    (curses.COLOR_GREEN, True),
+    (curses.COLOR_CYAN, True),
+    (curses.COLOR_RED, True),
+    (curses.COLOR_MAGENTA, True),
+    (curses.COLOR_YELLOW, True),
+    (curses.COLOR_WHITE, True),
+]
+_PAIR_BASE = 20
 
-GHOST_COLOR_MAP = {
-    0: COLOR_GHOST_RED,
-    1: COLOR_GHOST_PINK,
-    2: COLOR_GHOST_CYAN,
-    3: COLOR_GHOST_ORANGE,
-}
+WALL_DEFAULT = 9
+DOT_DEFAULT = 7
+HERO = 14
+TEXT = 15
+SCORE = 14
+DOOR_COLOR = 13
+FRIGHTENED = 9
+FLASH = 15
+EYES = 15
+GAME_OVER = 12
+FRUIT_SCORE = 13
+GHOST_COLORS = [12, 13, 11, 6, 10, 5, 3, 4]  # red, pink, cyan, salmon, then extras
+FRUIT_COLORS = [12, 6, 12, 6, 10, 14, 11, 15]
 
-HERO_CHARS = {
-    "left": "<",
-    "right": ">",
-    "up": "V" if False else "^",  # noqa: SIM211
-    "down": "v",
-    "none": "●",
-}
+_bold: list[bool] = [False] * 16
+_has_color = False
 
-
+HERO_CHARS = {"left": "<", "right": ">", "up": "^", "down": "v", "none": "●"}
 ZAP_CHARS = {ZAP_LEFT: "<", ZAP_RIGHT: ">", ZAP_UP: "^", ZAP_DOWN: "v"}
+FRUIT_CHAR = "%"
+BLOCK_CHARS = set("█▀▄▌▐░▒▓■")
+
+
+def _nearest_xterm(rgb: tuple[int, int, int]) -> int:
+    """Closest xterm-256 colour-cube or grey index for a 0-1000 RGB."""
+    levels = [0, 95, 135, 175, 215, 255]
+    r, g, b = (round(c * 255 / 1000) for c in rgb)
+
+    def near(v: int) -> int:
+        return min(range(6), key=lambda i: abs(levels[i] - v))
+
+    ri, gi, bi = near(r), near(g), near(b)
+    cube = 16 + 36 * ri + 6 * gi + bi
+    cube_err = (levels[ri] - r) ** 2 + (levels[gi] - g) ** 2 + (levels[bi] - b) ** 2
+    grey = min(range(24), key=lambda i: abs(8 + 10 * i - (r + g + b) // 3))
+    gv = 8 + 10 * grey
+    grey_err = (gv - r) ** 2 + (gv - g) ** 2 + (gv - b) ** 2
+    return cube if cube_err <= grey_err else 232 + grey
 
 
 def to_ascii(ch: str) -> str:
@@ -57,137 +108,237 @@ def to_ascii(ch: str) -> str:
 
 
 def init_colors() -> None:
-    """Initialize color pairs for the terminal."""
+    """Set up one colour pair per palette entry."""
+    global _has_color
+    if not curses.has_colors():
+        return
     curses.start_color()
-    curses.use_default_colors()
-
-    curses.init_pair(COLOR_WALL, curses.COLOR_BLUE, -1)
-    curses.init_pair(COLOR_DOT, curses.COLOR_WHITE, -1)
-    curses.init_pair(COLOR_PELLET, curses.COLOR_WHITE, -1)
-    curses.init_pair(COLOR_HERO, curses.COLOR_YELLOW, -1)
-    curses.init_pair(COLOR_GHOST_RED, curses.COLOR_RED, -1)
-    curses.init_pair(COLOR_GHOST_PINK, curses.COLOR_MAGENTA, -1)
-    curses.init_pair(COLOR_GHOST_CYAN, curses.COLOR_CYAN, -1)
-    curses.init_pair(COLOR_GHOST_ORANGE, curses.COLOR_RED, -1)  # No orange in basic curses
-    curses.init_pair(COLOR_GHOST_BLUE, curses.COLOR_BLUE, -1)
-    curses.init_pair(COLOR_GHOST_EYES, curses.COLOR_WHITE, -1)
-    curses.init_pair(COLOR_TEXT, curses.COLOR_WHITE, -1)
-    curses.init_pair(COLOR_SCORE, curses.COLOR_YELLOW, -1)
+    with contextlib.suppress(curses.error):
+        curses.use_default_colors()
+    rich = curses.COLORS >= 256
+    for i in range(16):
+        if rich:
+            fg, _bold[i] = _nearest_xterm(PALETTE[i]), False
+        else:
+            fg, _bold[i] = _BASIC[i]
+        if i == 0:
+            fg = -1  # "black" walls would vanish on dark terminals
+        curses.init_pair(_PAIR_BASE + i, fg, -1)
+    _has_color = True
 
 
-def render(stdscr: curses.window, state: GameState) -> None:
+def color(index: int, *, use_color: bool = True) -> int:
+    """Curses attribute for a palette index."""
+    if not (_has_color and use_color):
+        return curses.A_NORMAL
+    index &= 0x0F
+    return curses.color_pair(_PAIR_BASE + index) | (curses.A_BOLD if _bold[index] else 0)
+
+
+# ── Layout ──────────────────────────────────────────────────────────────
+
+SIZES = ("auto", "small", "tiny")
+HUD_ROWS = 3  # score line, gap, status line
+
+
+@dataclass
+class View:
+    """Display settings that are not part of the game state."""
+
+    size: str = "auto"  # small: two columns per cell; tiny: one
+    use_color: bool = True
+    overlay: str | None = None  # "help", "info" or "paused"
+    best: int = 0
+    sound_on: bool = True
+    maze_name: str = ""
+    level_count: int = 1
+    credits: str = ""
+
+
+def cell_width(view: View, maze_width: int, maze_height: int, max_x: int, max_y: int) -> int:
+    if view.size == "tiny":
+        return 1
+    if view.size == "small":
+        return 2
+    return 2 if maze_width * 2 <= max_x and maze_height + HUD_ROWS <= max_y else 1
+
+
+def _second_column(ch: str) -> str:
+    """What fills the right half of a two-column wall cell."""
+    right = UDLR[to_cp437(ch)] & 0x03
+    if right == 2:
+        return "═"
+    if right == 1:
+        return "─"
+    return ch if ch in BLOCK_CHARS else " "
+
+
+# ── Drawing ─────────────────────────────────────────────────────────────
+
+HELP_LINES = [
+    "Arrows / WASD / HJKL  move",
+    "P or Esc   pause",
+    "+ / -      game speed",
+    "M          sound on/off",
+    "C          colour on/off",
+    "Z          cell size",
+    "!          maze info",
+    "?          this help",
+    "Q          quit",
+]
+
+
+def render(stdscr: curses.window, state: GameState, view: View | None = None) -> None:
     """Render the complete game state to the terminal."""
+    view = view or View()
     stdscr.erase()
     max_y, max_x = stdscr.getmaxyx()
     maze = state.maze
+    cw = cell_width(view, maze.width, maze.height, max_x, max_y)
+    width = maze.width * cw
 
-    # Calculate offset to center the maze
-    offset_y = max(0, (max_y - maze.height - 3) // 2)
-    offset_x = max(0, (max_x - maze.width) // 2)
-
-    # Check terminal size
-    if max_y < maze.height + 3 or max_x < maze.width:
-        _draw_str(
-            stdscr, 0, 0, f"Terminal too small ({max_x}x{max_y}). Need {maze.width}x{maze.height + 3}.", COLOR_TEXT
-        )
+    if max_y < maze.height + HUD_ROWS or max_x < width:
+        _put(stdscr, 0, 0, f"Terminal too small ({max_x}x{max_y}). Need {width}x{maze.height + HUD_ROWS}.", 0)
         stdscr.refresh()
         return
 
-    # Draw score bar
-    score_text = f" SCORE: {state.score:>6}  LIVES: {'● ' * state.lives}  LEVEL: {state.level} "
-    _draw_str(stdscr, offset_y, offset_x, score_text[: maze.width].ljust(maze.width), COLOR_SCORE)
+    def pal(i: int) -> int:
+        return color(i, use_color=view.use_color)
 
-    # Draw maze
+    offset_y = (max_y - maze.height - HUD_ROWS) // 2
+    offset_x = (max_x - width) // 2
     maze_y = offset_y + 2
+
+    def cell(row: int, col: int, text: str, attr: int) -> None:
+        _put(stdscr, maze_y + row, offset_x + col * cw, text, attr)
+
+    meta = maze.metadata
+    wall_attr = pal(meta.mortar_color or meta.wall_color or WALL_DEFAULT)
+    dot_attr = pal(meta.dot_color or DOT_DEFAULT)
+    pellet_attr = pal(meta.pellet_color or meta.dot_color or DOT_DEFAULT) | curses.A_BOLD
+    pad = " " * (cw - 1)
+
+    # Score line
+    lives = HERO_CHARS["left"] * min(state.lives, 8)
+    hud = f" SCORE {state.score:>6}  HI {max(view.best, state.score):>6}  LV {state.level:<3} {lives}"
+    _put(stdscr, offset_y, offset_x, hud[:width].ljust(width), pal(SCORE))
+
+    # Maze
     for row in range(maze.height):
         for col in range(maze.width):
             ch = maze.char_at(row, col)
-            cell_type = maze.at(row, col)
-
-            if cell_type == WALL:
+            kind = maze.at(row, col)
+            if kind == WALL:
                 # Blocking cells keep their own character: wall pieces,
                 # but also the digits and filler some mazes decorate with.
-                _draw_ch(stdscr, maze_y + row, offset_x + col, ch if ch.isprintable() else " ", COLOR_WALL)
-            elif cell_type == DOT:
-                _draw_ch(stdscr, maze_y + row, offset_x + col, "·", COLOR_DOT)
-            elif cell_type == PELLET:
-                _draw_ch(stdscr, maze_y + row, offset_x + col, "●", COLOR_PELLET | curses.A_BOLD)
-            elif cell_type == DOOR:
-                _draw_ch(stdscr, maze_y + row, offset_x + col, "─", COLOR_WALL)
-            elif cell_type in ZAP_TYPES:
-                _draw_ch(stdscr, maze_y + row, offset_x + col, ZAP_CHARS[cell_type], COLOR_TEXT)
-            elif cell_type == EMPTY and (ch == "!" or "A" <= to_ascii(ch) <= "Z"):
-                # Walkable lettering drawn into the maze floor.
-                _draw_ch(stdscr, maze_y + row, offset_x + col, to_ascii(ch), COLOR_TEXT)
-            else:
-                _draw_ch(stdscr, maze_y + row, offset_x + col, " ", COLOR_TEXT)
+                glyph = ch if ch.isprintable() else " "
+                cell(row, col, glyph + (_second_column(ch) if cw == 2 else ""), wall_attr)
+            elif kind == DOT:
+                cell(row, col, "·" + pad, dot_attr)
+            elif kind == PELLET:
+                cell(row, col, "●" + pad, pellet_attr)
+            elif kind == DOOR:
+                cell(row, col, "─" * cw, pal(DOOR_COLOR))
+            elif kind in ZAP_TYPES:
+                cell(row, col, ZAP_CHARS[kind] + pad, pal(TEXT))
+            elif kind == EMPTY and (ch == "!" or "A" <= to_ascii(ch) <= "Z"):
+                cell(row, col, to_ascii(ch) + pad, pal(TEXT))
 
-    # Draw ghosts
+    # Bonus fruit, or the points it scored
+    fr, fc = state.fruit_cell
+    if state.fruit_timer > 0:
+        cell(fr, fc, FRUIT_CHAR, pal(FRUIT_COLORS[fruit_index(state.level)]) | curses.A_BOLD)
+    elif state.fruit_score_timer > 0:
+        text = str(state.fruit_points)
+        x = max(0, min(width - len(text), fc * cw - len(text) // 2))
+        _put(stdscr, maze_y + fr, offset_x + x, text, pal(FRUIT_SCORE))
+
+    # Ghosts
     for ghost in state.ghosts:
-        gy, gx = maze_y + ghost.row, offset_x + ghost.col
-        if 0 <= gy < max_y and 0 <= gx < max_x:
-            if ghost.state == GhostState.SCATTER:
-                color = GHOST_COLOR_MAP.get(ghost.color_index, COLOR_GHOST_RED)
-                _draw_ch(stdscr, gy, gx, "Ω", color)  # Dimmer when scattering
-            elif ghost.state == GhostState.FRIGHTENED:
-                if ghost.frightened_timer < 8 and ghost.frightened_timer % 2 == 0:
-                    # Flashing when about to end
-                    _draw_ch(stdscr, gy, gx, "ω", COLOR_GHOST_EYES | curses.A_BOLD)
-                else:
-                    _draw_ch(stdscr, gy, gx, "ω", COLOR_GHOST_BLUE | curses.A_BOLD)
-            elif ghost.state == GhostState.EYES:
-                _draw_ch(stdscr, gy, gx, '"', COLOR_GHOST_EYES)
-            else:
-                color = GHOST_COLOR_MAP.get(ghost.color_index, COLOR_GHOST_RED)
-                _draw_ch(stdscr, gy, gx, "Ω", color | curses.A_BOLD)
+        base = pal(GHOST_COLORS[ghost.color_index % len(GHOST_COLORS)])
+        if ghost.state == GhostState.FRIGHTENED:
+            flashing = ghost.frightened_timer < 8 and ghost.frightened_timer % 2 == 0
+            cell(ghost.row, ghost.col, "ω", pal(FLASH if flashing else FRIGHTENED) | curses.A_BOLD)
+        elif ghost.state == GhostState.EYES:
+            cell(ghost.row, ghost.col, '"', pal(EYES))
+        elif ghost.state == GhostState.SCATTER:
+            cell(ghost.row, ghost.col, "Ω", base)
+        else:
+            cell(ghost.row, ghost.col, "Ω", base | curses.A_BOLD)
 
-    # Draw hero
-    if state.hero.alive and state.phase != GamePhase.DYING:
-        hy, hx = maze_y + state.hero.row, offset_x + state.hero.col
-        if 0 <= hy < max_y and 0 <= hx < max_x:
-            direction_name = state.hero.direction.name.lower()
-            hero_ch = HERO_CHARS.get(direction_name, "●")
-            _draw_ch(stdscr, hy, hx, hero_ch, COLOR_HERO | curses.A_BOLD)
+    # Hero
+    if state.phase == GamePhase.DYING:
+        cell(state.hero.row, state.hero.col, "X", pal(HERO) | curses.A_BOLD)
+    elif state.hero.alive:
+        glyph = HERO_CHARS.get(state.hero.direction.name.lower(), "●")
+        cell(state.hero.row, state.hero.col, glyph, pal(HERO) | curses.A_BOLD)
 
-    # Draw phase overlays
-    if state.phase == GamePhase.READY:
-        msg = state.maze.metadata.ready_text
-        msg_row = state.maze.metadata.msg_row or maze.height // 2
-        msg_col = (maze.width - len(msg)) // 2
-        _draw_str(stdscr, maze_y + msg_row, offset_x + msg_col, msg, COLOR_HERO | curses.A_BOLD)
+    # Messages in the maze
+    message = {
+        GamePhase.READY: (meta.ready_text, HERO),
+        GamePhase.GAME_OVER: (meta.gameover_text, GAME_OVER),
+        GamePhase.WON: ("LEVEL COMPLETE!", HERO),
+    }.get(state.phase)
+    if message:
+        text, colour = message
+        row = meta.msg_row or maze.height // 2
+        _put(stdscr, maze_y + row, offset_x + max(0, (width - len(text)) // 2), text, pal(colour) | curses.A_BOLD)
 
-    elif state.phase == GamePhase.DYING:
-        _draw_ch(stdscr, maze_y + state.hero.row, offset_x + state.hero.col, "X", COLOR_HERO | curses.A_BOLD)
-
-    elif state.phase == GamePhase.GAME_OVER:
-        msg = state.maze.metadata.gameover_text
-        msg_row = state.maze.metadata.msg_row or maze.height // 2
-        msg_col = (maze.width - len(msg)) // 2
-        _draw_str(stdscr, maze_y + msg_row, offset_x + msg_col, msg, COLOR_GHOST_RED | curses.A_BOLD)
-
-    elif state.phase == GamePhase.WON:
-        msg = "LEVEL COMPLETE!"
-        msg_row = maze.height // 2
-        msg_col = (maze.width - len(msg)) // 2
-        _draw_str(stdscr, maze_y + msg_row, offset_x + msg_col, msg, COLOR_HERO | curses.A_BOLD)
-
-    # Draw bottom bar
+    # Status line
     bottom_y = maze_y + maze.height + 1
-    if bottom_y < max_y:
-        speed_pct = round((MAX_HERO_TICK - state.speed.hero_tick) / (MAX_HERO_TICK - MIN_HERO_TICK) * 100)
-        dots_text = f" DOTS: {state.dots_eaten}/{state.total_dots}  SPD:{speed_pct:>3}%  Q=Quit P=Pause +/-=Speed "
-        _draw_str(stdscr, bottom_y, offset_x, dots_text[: maze.width].ljust(maze.width), COLOR_TEXT)
+    speed_pct = round((MAX_HERO_TICK - state.speed.hero_tick) / (MAX_HERO_TICK - MIN_HERO_TICK) * 100)
+    sound = "" if view.sound_on else "  MUTE"
+    status = f" DOTS {state.dots_eaten}/{state.total_dots}  SPD {speed_pct}%{sound}  ?=Help "
+    _put(stdscr, bottom_y, offset_x, status[:width].ljust(width), pal(TEXT))
+
+    if view.overlay:
+        _draw_overlay(stdscr, state, view, max_y, max_x)
 
     stdscr.refresh()
 
 
-def _draw_ch(stdscr: curses.window, y: int, x: int, ch: str, color: int) -> None:
-    """Safely draw a character at a position."""
-    with contextlib.suppress(curses.error):  # Off-screen
-        stdscr.addstr(y, x, ch, curses.color_pair(color & 0xFF) | (color & ~0xFF))
+def overlay_lines(state: GameState, view: View) -> list[str]:
+    if view.overlay == "help":
+        return ["KEYS", "", *HELP_LINES, "", "Any key to return"]
+    if view.overlay == "info":
+        meta = state.maze.metadata
+        about = meta.about or "(no description)"
+        lines = ["MAZE", "", f"{view.maze_name}  ({state.maze.width}x{state.maze.height})"]
+        lines += [f"Maze {state.maze_index + 1} of {view.level_count}, level {state.level}", ""]
+        lines += _wrap(about, 44)
+        if view.credits:
+            lines += ["", *_wrap(view.credits, 44)]
+        return [*lines, "", "Any key to return"]
+    return [" PAUSED ", "", "P to resume, Q to quit"]
 
 
-def _draw_str(stdscr: curses.window, y: int, x: int, text: str, color: int) -> None:
-    """Safely draw a string at a position."""
+def _draw_overlay(stdscr: curses.window, state: GameState, view: View, max_y: int, max_x: int) -> None:
+    lines = overlay_lines(state, view)
+    inner = min(max(len(line) for line in lines) + 2, max_x - 2)
+    top = max(0, (max_y - len(lines) - 2) // 2)
+    left = max(0, (max_x - inner - 2) // 2)
+    attr = color(TEXT, use_color=view.use_color) | curses.A_REVERSE
+    _put(stdscr, top, left, " " * (inner + 2), attr)
+    for i, line in enumerate(lines, start=1):
+        _put(stdscr, top + i, left, " " + line[:inner].center(inner) + " ", attr)
+    _put(stdscr, top + len(lines) + 1, left, " " * (inner + 2), attr)
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    lines: list[str] = []
+    line = ""
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    if line:
+        lines.append(line)
+    return lines
+
+
+def _put(stdscr: curses.window, y: int, x: int, text: str, attr: int) -> None:
+    """Draw text, ignoring anything that falls off the screen."""
     with contextlib.suppress(curses.error):
-        stdscr.addstr(y, x, text, curses.color_pair(color & 0xFF) | (color & ~0xFF))
+        stdscr.addstr(y, x, text, attr)

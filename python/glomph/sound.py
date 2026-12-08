@@ -43,7 +43,7 @@ def _generate_tone(frequency: float, duration_ms: int, volume: float = 0.3) -> b
 
 
 # Events worth a terminal beep when no audio backend is available.
-_BEEP_EVENTS = {"pellet", "eat_ghost", "death", "won", "extra_life", "start"}
+_BEEP_EVENTS = {"pellet", "eat_ghost", "fruit", "death", "won", "extra_life", "start"}
 
 
 class SoundEngine:
@@ -90,6 +90,7 @@ class SoundEngine:
             "dot": (880, 30),
             "pellet": (440, 100),
             "eat_ghost": (660, 80),
+            "fruit": (784, 120),
             "death": (220, 300),
             "won": (880, 200),
             "extra_life": (1047, 150),
