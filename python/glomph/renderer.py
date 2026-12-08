@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .cp437 import UDLR
+from .cutscenes import STAGE_ROWS, Sprite
 from .entities import GhostState
 from .game import MAX_HERO_TICK, MIN_HERO_TICK, GamePhase, fruit_index
 from .maze import DOOR, DOT, EMPTY, PELLET, WALL, ZAP_DOWN, ZAP_LEFT, ZAP_RIGHT, ZAP_TYPES, ZAP_UP, to_cp437
@@ -342,3 +343,89 @@ def _put(stdscr: curses.window, y: int, x: int, text: str, attr: int) -> None:
     """Draw text, ignoring anything that falls off the screen."""
     with contextlib.suppress(curses.error):
         stdscr.addstr(y, x, text, attr)
+
+
+# ── Title screen and cutscenes ──────────────────────────────────────────
+
+_FONT = {
+    "G": ["▄▀▀▀ ", "█ ▀█ ", "▀▀▀▀ "],
+    "L": ["█    ", "█    ", "▀▀▀▀ "],
+    "O": ["▄▀▀▄ ", "█  █ ", " ▀▀  "],
+    "M": ["█▄ ▄█ ", "█ ▀ █ ", "▀   ▀ "],
+    "P": ["█▀▀▄ ", "█▀▀  ", "▀    "],
+    "H": ["█  █ ", "█▀▀█ ", "▀  ▀ "],
+    "A": ["▄▀▀▄ ", "█▀▀█ ", "▀  ▀ "],
+    "Z": ["▀▀▀█ ", " ▄▀  ", "▀▀▀▀ "],
+    "E": ["█▀▀▀ ", "█▀▀  ", "▀▀▀▀ "],
+    " ": ["   ", "   ", "   "],
+}
+
+
+def banner(text: str) -> list[str]:
+    """Three rows of block letters (only the letters the title needs)."""
+    return ["".join(_FONT[ch][row] for ch in text).rstrip() for row in range(3)]
+
+
+def render_title(stdscr: curses.window, view: View, frame: int, about: str) -> None:
+    """Title screen: banner, a little parade, the maze and how to start."""
+    stdscr.erase()
+    max_y, max_x = stdscr.getmaxyx()
+
+    def pal(i: int) -> int:
+        return color(i, use_color=view.use_color)
+
+    def centre(row: int, text: str, attr: int) -> None:
+        _put(stdscr, row, max(0, (max_x - len(text)) // 2), text[:max_x], attr)
+
+    top = max(0, (max_y - 16) // 2)
+    for i, line in enumerate(banner("GLOMPH MAZE")):
+        centre(top + i, line, pal(HERO) | curses.A_BOLD)
+
+    # Parade: the hero leads the ghosts back and forth beneath the title.
+    span = max(10, min(max_x, 60) - 16)
+    pos = frame % (2 * span)
+    x = pos if pos < span else 2 * span - pos
+    going_right = pos < span
+    left = (max_x - span - 16) // 2
+    row = top + 5
+    hero_x = left + x + (15 if going_right else 0)
+    _put(stdscr, row, hero_x, ">" if going_right else "<", pal(HERO) | curses.A_BOLD)
+    for i in range(4):
+        gx = hero_x - 3 * (i + 1) if going_right else hero_x + 3 * (i + 1)
+        _put(stdscr, row - (frame // 2 + i) % 2, gx, "Ω", pal(GHOST_COLORS[i]) | curses.A_BOLD)
+
+    centre(top + 8, f"Maze: {view.maze_name}", pal(TEXT))
+    if about:
+        centre(top + 9, about[: max_x - 4], pal(8))
+    centre(top + 10, f"High score: {view.best}", pal(SCORE))
+    if (frame // 5) % 2 == 0:
+        centre(top + 12, "Press any key to play", pal(TEXT) | curses.A_BOLD)
+    centre(top + 13, "Q to quit   ? for keys", pal(TEXT))
+    centre(top + 15, view.credits[: max_x - 2], pal(8))
+    stdscr.refresh()
+
+
+def render_cutscene(stdscr: curses.window, view: View, title: str, sprites: list[Sprite]) -> None:
+    """Draw one cutscene frame on a framed stage in the middle of the screen."""
+    stdscr.erase()
+    max_y, max_x = stdscr.getmaxyx()
+    width = stage_width(max_x)
+    top = max(0, (max_y - STAGE_ROWS - 4) // 2)
+    left = max(0, (max_x - width) // 2)
+
+    def pal(i: int) -> int:
+        return color(i, use_color=view.use_color)
+
+    _put(stdscr, top, left, f" {title} ".center(width, "─"), pal(WALL_DEFAULT))
+    for sp in sprites:
+        for i, ch in enumerate(sp.text):
+            if 0 <= sp.row < STAGE_ROWS and 0 <= sp.col + i < width:
+                _put(stdscr, top + 1 + sp.row, left + sp.col + i, ch, pal(sp.color) | curses.A_BOLD)
+    _put(stdscr, top + STAGE_ROWS + 1, left, "─" * width, pal(WALL_DEFAULT))
+    hint = "any key to skip"
+    _put(stdscr, top + STAGE_ROWS + 2, left + width - len(hint), hint, pal(8))
+    stdscr.refresh()
+
+
+def stage_width(max_x: int) -> int:
+    return max(20, min(max_x - 2, 60))

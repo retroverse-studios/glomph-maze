@@ -6,26 +6,33 @@ Usage:
     glomph path/to/maze.txt    # Play a maze file
     glomph --list              # List available mazes
     glomph --credits           # Credits and licence
+    glomph --demo              # Watch the game play itself
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import curses
 import os
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import CREDITS, CREDITS_SHORT, __version__
+from .autopilot import choose_direction
+from .cutscenes import FPS, scene_for_level
 from .entities import Direction
-from .game import GamePhase, GameState, SpeedConfig, create_game, next_level, tick
+from .game import GamePhase, GameState, SpeedConfig, create_game, is_intermission_level, next_level, tick
 from .maze import Maze, find_mazes, load_maze
-from .renderer import SIZES, View, init_colors, render
+from .renderer import HELP_LINES, SIZES, View, init_colors, render, render_cutscene, render_title, stage_width
 from .scores import best_score, high_scores, record_score, scores_path
 from .sound import SoundEngine
 
 DEFAULT_MAZE = "maze"  # MyMan's own default layout
+TITLE_IDLE_SECONDS = 10  # idle this long on the title screen and the demo starts
+DEMO_SECONDS = 60  # a demo game runs at most this long
 
 SPEED_PRESETS = {
     "slow": SpeedConfig.slow,
@@ -105,6 +112,20 @@ def wait_for_key(stdscr: curses.window) -> int:
     return key
 
 
+def read_keys(stdscr: curses.window) -> list[int]:
+    """Every key waiting in the input buffer."""
+    keys = []
+    while True:
+        try:
+            key = stdscr.getch()
+        except curses.error:
+            break
+        if key == -1:
+            break
+        keys.append(key)
+    return keys
+
+
 def handle_key(key: int, state: GameState, sound: SoundEngine, view: View, stdscr: curses.window) -> bool:
     """Act on one key press. Returns False when the player quits."""
     if view.overlay in ("help", "info"):
@@ -136,26 +157,42 @@ def handle_key(key: int, state: GameState, sound: SoundEngine, view: View, stdsc
     return True
 
 
-def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine, levels: list[Maze], view: View) -> GameState:
-    """Main game loop. Returns the final state."""
-    stdscr.nodelay(True)
-    stdscr.keypad(True)
-    curses.curs_set(0)
-    init_colors()
+def play_cutscene(stdscr: curses.window, view: View, level: int) -> None:
+    """Show the scene that follows `level`; any key skips it."""
+    scene = scene_for_level(level)
+    curses.flushinp()
+    start = time.monotonic()
+    while True:
+        frame = int((time.monotonic() - start) * FPS)
+        if frame >= scene.frames or read_keys(stdscr):
+            return
+        width = stage_width(stdscr.getmaxyx()[1])
+        render_cutscene(stdscr, view, scene.title, scene.draw(frame, width))
+        time.sleep(1 / FPS / 2)
 
+
+def game_loop(
+    stdscr: curses.window,
+    state: GameState,
+    sound: SoundEngine,
+    levels: list[Maze],
+    view: View,
+    *,
+    demo: bool = False,
+) -> tuple[GameState, str]:
+    """Run one game. Returns the final state and how it ended: "quit",
+    "game_over", or, in demo mode, "interrupted" (a key) or "timeout".
+    """
     last_tick = time.monotonic()
+    demo_end = last_tick + DEMO_SECONDS
 
     while True:
         # Act on every pending key, so a quick turn is not lost.
-        while True:
-            try:
-                key = stdscr.getch()
-            except curses.error:
-                break
-            if key == -1:
-                break
+        for key in read_keys(stdscr):
+            if demo:
+                return state, "quit" if key in (ord("q"), ord("Q")) else "interrupted"
             if not handle_key(key, state, sound, view, stdscr):
-                return state
+                return state, "quit"
 
         if view.overlay:
             render(stdscr, state, view)
@@ -164,32 +201,114 @@ def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine, level
             continue
 
         now = time.monotonic()
+        if demo and now > demo_end:
+            return state, "timeout"
         if now - last_tick < state.tick_rate:
             time.sleep(0.01)  # Small sleep to avoid busy-wait
             continue
         last_tick = now
 
+        if demo and state.phase == GamePhase.PLAYING:
+            state.hero.next_direction = choose_direction(state)
         for event in tick(state):
-            sound.play(event)
+            if not demo:
+                sound.play(event)
 
         if state.phase == GamePhase.GAME_OVER:
             render(stdscr, state, view)
-            time.sleep(1.0)
+            time.sleep(1.0 if demo else 2.0)
             curses.flushinp()
-            wait_for_key(stdscr)
-            return state
+            return state, "game_over"
 
         if state.phase == GamePhase.WON:
             render(stdscr, state, view)
             time.sleep(1.5)
             curses.flushinp()
+            if not demo and is_intermission_level(state.level):
+                play_cutscene(stdscr, view, state.level)
             # Mazes repeat when the file runs out, faster each time.
             state = next_level(state, levels)
-            sound.play("start")
+            if not demo:
+                sound.play("start")
             last_tick = time.monotonic()
             continue
 
         render(stdscr, state, view)
+
+
+def title_screen(stdscr: curses.window, view: View, about: str) -> str:
+    """Wait on the title screen. Returns "play", "demo" (idle) or "quit"."""
+    start = time.monotonic()
+    curses.flushinp()
+    while True:
+        elapsed = time.monotonic() - start
+        if elapsed > TITLE_IDLE_SECONDS:
+            return "demo"
+        for key in read_keys(stdscr):
+            if key in (ord("q"), ord("Q")):
+                return "quit"
+            if key == ord("?"):
+                view.overlay = "help"
+                continue
+            if view.overlay:
+                view.overlay = None
+                start = time.monotonic()
+                continue
+            return "play"
+        if view.overlay == "help":
+            stdscr.erase()
+            max_y, max_x = stdscr.getmaxyx()
+            for i, line in enumerate(["KEYS", "", *HELP_LINES, "", "Any key to return"]):
+                with contextlib.suppress(curses.error):  # tiny terminal
+                    stdscr.addstr(max(0, (max_y - 14) // 2) + i, max(0, (max_x - 28) // 2), line[: max_x - 1])
+            stdscr.refresh()
+        else:
+            render_title(stdscr, view, int(elapsed * 8), about)
+        time.sleep(0.05)
+
+
+@dataclass
+class Session:
+    """Settings for every game started from the title screen."""
+
+    levels: list[Maze]
+    maze_name: str
+    speed: str
+    lives: int
+    ghosts: int | None
+    results: list[tuple[int, int, int | None]] = field(default_factory=list)  # score, level, place
+
+    def new_game(self) -> GameState:
+        return create_game(self.levels[0], speed=SPEED_PRESETS[self.speed](), lives=self.lives, ghost_count=self.ghosts)
+
+
+def run_session(stdscr: curses.window, session: Session, sound: SoundEngine, view: View, start_demo: bool) -> None:
+    """Title screen, games and demos until the player quits."""
+    stdscr.nodelay(True)
+    stdscr.keypad(True)
+    curses.curs_set(0)
+    init_colors()
+    about = session.levels[0].metadata.about
+    choice = "demo" if start_demo else "title"
+
+    while True:
+        if choice == "title":
+            choice = title_screen(stdscr, view, about)
+        if choice == "quit":
+            return
+        if choice == "demo":
+            _, ended = game_loop(stdscr, session.new_game(), sound, session.levels, view, demo=True)
+            choice = {"quit": "quit", "interrupted": "play"}.get(ended, "title")
+            continue
+
+        # A real game.
+        sound.play("start")
+        view.overlay = None
+        final, ended = game_loop(stdscr, session.new_game(), sound, session.levels, view)
+        place = record_score(session.maze_name, final.score, final.level)
+        session.results.append((final.score, final.level, place))
+        view.best = max(view.best, final.score)
+        choice = "quit" if ended == "quit" else "title"
 
 
 def resolve_maze(name: str | None, assets_dir: Path) -> Path:
@@ -227,6 +346,7 @@ def main() -> None:
     )
     parser.add_argument("--no-color", action="store_true", help="play without colour")
     parser.add_argument("--no-sound", action="store_true", help="disable sound effects")
+    parser.add_argument("--demo", action="store_true", help="start with the self-playing demo")
     parser.add_argument("--scores", action="store_true", help="show high scores for the maze and exit")
     parser.add_argument("--credits", action="store_true", help="show credits and licence and exit")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -257,7 +377,6 @@ def main() -> None:
         print(f"Error loading maze: {e}", file=sys.stderr)
         sys.exit(1)
 
-    speed = SPEED_PRESETS[args.speed]()
     sound = SoundEngine(enabled=not args.no_sound)
     view = View(
         size=args.size,
@@ -268,21 +387,19 @@ def main() -> None:
         level_count=len(levels),
         credits=CREDITS_SHORT,
     )
-    state = create_game(levels[0], speed=speed, lives=args.lives, ghost_count=args.ghosts)
+    session = Session(levels, maze_path.stem, args.speed, args.lives, args.ghosts)
 
-    def run(stdscr: curses.window) -> GameState:
+    def run(stdscr: curses.window) -> None:
         if hasattr(curses, "set_escdelay"):
             curses.set_escdelay(25)  # make Esc respond at once
-        sound.play("start")
-        return game_loop(stdscr, state, sound, levels, view)
+        run_session(stdscr, session, sound, view, start_demo=args.demo)
 
-    final = curses.wrapper(run)
-    print(f"\nFinal score: {final.score}  (level {final.level})")
-    place = record_score(maze_path.stem, final.score, final.level)
-    if place == 1:
-        print(f"New high score for {maze_path.stem}!")
-    elif place:
-        print(f"Number {place} on the {maze_path.stem} high-score table ({scores_path()}).")
+    curses.wrapper(run)
+    for score, level, place in session.results:
+        note = " - new high score!" if place == 1 else f" - number {place} on the table" if place else ""
+        print(f"Score {score} (level {level}){note}")
+    if any(place for _, _, place in session.results):
+        print(f"High scores are saved in {scores_path()}")
 
 
 if __name__ == "__main__":

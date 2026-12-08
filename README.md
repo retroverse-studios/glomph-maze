@@ -35,8 +35,10 @@ and development.
   engine: per-level layouts, colours, teleport cells and tunnels.
 - Endless play: mazes repeat once a file runs out, a little faster each
   level, with shorter fright time, as in MyMan.
-- Four ghost personalities, scatter and chase waves, bonus fruit, extra
-  lives and saved high scores.
+- Four ghost personalities, scatter and chase waves, ghosts leaving the
+  house one at a time, bonus fruit, extra lives and saved high scores.
+- A title screen, a self-playing demo when idle, and original cutscenes
+  between levels.
 - Two cell sizes (two columns per cell, or one for small terminals),
   colour or monochrome, terminal-beep or synthesised sound.
 

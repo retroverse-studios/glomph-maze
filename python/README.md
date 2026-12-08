@@ -33,6 +33,7 @@ pip install -e ".[sound]"
 | `--ghosts N` | number of ghosts, 1-16 (default: the maze's own) |
 | `--size auto\|small\|tiny` | two columns per cell, or one; auto picks what fits |
 | `--no-color`, `--no-sound` | play in monochrome or silently |
+| `--demo` | start with the self-playing demo |
 | `--scores` | show the maze's high-score table |
 | `--credits` | credits and licence |
 
@@ -52,12 +53,22 @@ pip install -e ".[sound]"
 
 ## How a game runs
 
+The game opens on a title screen; any key starts a game, and after 10
+idle seconds the game plays itself as a demo (any key takes over). When
+a game ends you are back at the title.
+
 Each level ends when every dot and power pellet is eaten. Multi-level
 maze files play level after level, and when a file runs out its mazes
 repeat (from the header's `FLIP_TO` maze), so a game only ends when the
 lives do. Following MyMan, each level runs 0.6% faster than the last,
 and frightened time starts at 7 seconds and drops by a second a level.
 Bonus fruit appears twice a level, worth 100 to 5000 points.
+
+The first ghost starts outside the house; the others leave one at a
+time, two seconds apart, at the start of each level and after each
+death. After levels 2, 5, 9, 13 and every fourth level on, a short
+cutscene plays: Glomph Maze's own gags ("Boo!", "Conga", "Dot Thief"),
+shown in turn where MyMan had its intermissions. Any key skips one.
 
 High scores are saved per maze in `~/.local/share/glomph/scores.json`
 (or under `$XDG_DATA_HOME`; set `GLOMPH_SCORES` to use another file).

@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from glomph.entities import Direction, GhostState
 from glomph.game import GamePhase, create_game, next_level, tick
 from glomph.maze import load_maze
@@ -315,3 +317,66 @@ def test_lives_and_ghost_count_options_carry_across_levels(tmp_path: Path) -> No
     assert state.lives == 5
     assert len(state.ghosts) == 2
     assert len(next_level(state, mazes).ghosts) == 2
+
+
+# ── Ghost house ──
+
+HOUSE = (
+    "1 9x7 RGHOST=3.5 CGHOST=4.5 ROGHOST=2 COGHOST=1 RHERO=5.5 CHERO=1.5\n"
+    "#########\n"
+    "#.......#\n"
+    "#.##=##.#\n"
+    "#.#   #.#\n"
+    "#.#####.#\n"
+    "#.......#\n"
+    "#########\n"
+)
+
+
+def test_ghosts_leave_the_house_one_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import glomph.game as game
+
+    monkeypatch.setattr(game, "_check_collisions", lambda state, events: False)  # hero can't be caught
+    state = create_game(load(tmp_path, HOUSE)[0])
+    state.phase = GamePhase.PLAYING
+    assert [g.house_timer > 0 for g in state.ghosts] == [False, True, True, True]
+    timers = [g.house_timer for g in state.ghosts[1:]]
+    assert timers == sorted(timers) and len(set(timers)) == 3  # staggered
+    step = state.seconds_to_ticks(game.RELEASE_SECONDS)
+    left_at = {}
+    for t in range(1, 6 * step):
+        tick(state)
+        for i, g in enumerate(state.ghosts):
+            if i and i not in left_at and g.row < 2:
+                left_at[i] = t
+    # Each ghost gets out, in order, about RELEASE_SECONDS apart.
+    assert sorted(left_at) == [1, 2, 3]
+    assert left_at[1] < left_at[2] < left_at[3]
+    assert left_at[2] - left_at[1] >= step - 2
+
+
+def test_death_puts_ghosts_back_in_the_house(tmp_path: Path) -> None:
+    state = create_game(load(tmp_path, HOUSE)[0])
+    for g in state.ghosts:
+        g.house_timer = 0
+    state.lives = 2
+    state.phase = GamePhase.DYING
+    state.phase_timer = 1
+    tick(state)
+    assert all(g.house_timer > 0 for g in state.ghosts[1:])
+
+
+# ── Demo autopilot ──
+
+
+def test_autopilot_clears_a_small_level(tmp_path: Path) -> None:
+    from glomph.autopilot import choose_direction
+
+    state = create_game(load(tmp_path, HOUSE)[0])
+    for _ in range(2000):
+        if state.phase == GamePhase.PLAYING:
+            state.hero.next_direction = choose_direction(state)
+        tick(state)
+        if state.phase in (GamePhase.WON, GamePhase.GAME_OVER):
+            break
+    assert state.phase == GamePhase.WON

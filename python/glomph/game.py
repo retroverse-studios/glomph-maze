@@ -9,6 +9,10 @@ from enum import Enum
 from .entities import Direction, Ghost, GhostState, Hero
 from .maze import DOT, PELLET, Maze
 
+# Ghosts leave the house one at a time: the Nth ghost inside waits
+# N x this long at the start of each level and after each death. (Our
+# own rule: MyMan releases them together.)
+RELEASE_SECONDS = 2.0
 GHOST_SCORE_SEQUENCE = [200, 400, 800, 1600]
 EXTRA_LIFE_SCORES = [10000, 50000]
 
@@ -245,10 +249,21 @@ def create_game(
     )
 
     home_row, home_col = maze.nearest_passable(int(meta.ghost_row), int(meta.ghost_col), ghost=True)
+    exit_row, exit_col = ghost_start(maze, 0) if meta.ghosts > 1 else (home_row, home_col)
     ghosts: list[Ghost] = []
     for i in range(meta.ghosts):
         row, col = ghost_start(maze, i)
-        ghosts.append(Ghost(row=row, col=col, home_row=home_row, home_col=home_col, color_index=i))
+        ghosts.append(
+            Ghost(
+                row=row,
+                col=col,
+                home_row=home_row,
+                home_col=home_col,
+                color_index=i,
+                exit_row=exit_row,
+                exit_col=exit_col,
+            )
+        )
 
     state = GameState(
         maze=maze,
@@ -262,6 +277,8 @@ def create_game(
         maze_index=maze_index,
         ghost_override=ghost_count,
     )
+
+    _arm_house_timers(state)
 
     # Start first scatter wave
     if SCATTER_CHASE_WAVES:
@@ -385,6 +402,9 @@ def tick(state: GameState) -> list[str]:
     blinky = state.ghosts[0] if state.ghosts else None
     for ghost in state.ghosts:
         ghost.tick_timers()
+        if ghost.house_timer > 0:
+            ghost.wait_in_house(state.maze, state.tick_number)
+            continue
         for _ in range(ghost.steps_due(state.speed.ghost_speed(ghost.state))):
             ghost.step(state.maze, state.hero.row, state.hero.col, state.hero.direction, blinky=blinky)
             if _check_collisions(state, events):
@@ -398,6 +418,18 @@ def tick(state: GameState) -> list[str]:
             events.append("extra_life")
 
     return events
+
+
+def _arm_house_timers(state: GameState) -> None:
+    """Hold every ghost that starts inside the house, staggered."""
+    waiting = 0
+    for ghost in state.ghosts:
+        ghost.house_row = ghost.row
+        inside = (ghost.row, ghost.col) != (ghost.exit_row, ghost.exit_col)
+        if inside:
+            waiting += 1
+        ghost.house_timer = state.seconds_to_ticks(RELEASE_SECONDS * waiting) if inside else 0
+        ghost.leaving = False
 
 
 def _maybe_show_fruit(state: GameState, events: list[str]) -> None:
@@ -470,3 +502,4 @@ def _reset_positions(state: GameState) -> None:
         ghost.direction = Direction.UP
         ghost.frightened_timer = 0
         ghost.move_budget = 0.0
+    _arm_house_timers(state)

@@ -128,6 +128,13 @@ class Ghost(Entity):
     color_index: int = 0  # 0=Blinky(red), 1=Pinky(pink), 2=Inky(cyan), 3=Clyde(orange)
     move_budget: float = 0.0  # Fraction of a cell owed; see steps_due()
     scatter_timer: int = 0
+    # Ghost house: a ghost waits (house_timer ticks), then walks to the
+    # exit cell just outside the house before it starts chasing.
+    house_timer: int = 0
+    leaving: bool = False
+    exit_row: int = 0
+    exit_col: int = 0
+    house_row: int = 0  # where it waits; it bobs one cell from here
 
     def tick_timers(self) -> None:
         """Count down the frightened/scatter timers. Call once per game tick."""
@@ -139,6 +146,22 @@ class Ghost(Entity):
             self.scatter_timer -= 1
             if self.scatter_timer <= 0:
                 self.state = GhostState.HUNTING
+
+    def wait_in_house(self, maze: Maze, tick_number: int) -> None:
+        """Count down the house timer, bobbing up and down meanwhile."""
+        self.house_timer -= 1
+        if self.house_timer <= 0:
+            self.house_timer = 0
+            self.row = self.house_row
+            self.leaving = True
+            return
+        if tick_number % 3:
+            return
+        for offset in (1, -1):
+            r = self.house_row + offset
+            if maze.at(r, self.col) not in ("wall", "door"):
+                self.row = r if self.row == self.house_row else self.house_row
+                return
 
     def steps_due(self, speed: float) -> int:
         """How many cells to move this tick at `speed` cells per tick.
@@ -161,14 +184,22 @@ class Ghost(Entity):
         blinky: Ghost | None = None,
     ) -> None:
         """Move one cell according to the ghost's state and personality."""
-        if self.state == GhostState.FRIGHTENED:
+        if self.leaving and self.state != GhostState.EYES:
+            if not self._move_along_path(maze, self.exit_row, self.exit_col):
+                self.leaving = False  # exit unreachable: just roam
+            if (self.row, self.col) == (self.exit_row, self.exit_col):
+                self.leaving = False
+
+        elif self.state == GhostState.FRIGHTENED:
             self._move_random(maze)
 
         elif self.state == GhostState.EYES:
-            self._move_toward(maze, self.home_row, self.home_col)
+            if not self._move_along_path(maze, self.home_row, self.home_col):
+                self._move_toward(maze, self.home_row, self.home_col)
             if self.row == self.home_row and self.col == self.home_col:
                 self.state = GhostState.HUNTING
                 self.move_budget = 0.0  # no leftover eyes-speed steps
+                self.leaving = (self.row, self.col) != (self.exit_row, self.exit_col)
 
         elif self.state == GhostState.SCATTER:
             sr, sc = SCATTER_TARGETS[self.color_index % 4]
@@ -262,6 +293,38 @@ class Ghost(Entity):
         chosen = candidates[0][0]
         self.direction = chosen
         self.move(chosen, maze)
+
+    def _move_along_path(self, maze: Maze, target_row: int, target_col: int) -> bool:
+        """Take the first step of a shortest path to the target.
+
+        Used where the classic greedy steering can get lost: leaving
+        oddly shaped ghost houses, and eyes finding their way home.
+        Returns False if the target cannot be reached.
+        """
+        start = (self.row, self.col)
+        target = (target_row, target_col)
+        if start == target:
+            return True
+        first: dict[tuple[int, int], Direction] = {}
+        frontier = [start]
+        seen = {start}
+        while frontier:
+            nxt: list[tuple[int, int]] = []
+            for r, c in frontier:
+                for d in (Direction.UP, Direction.LEFT, Direction.DOWN, Direction.RIGHT):
+                    dr, dc = d.value
+                    cell = ((r + dr) % maze.height, (c + dc) % maze.width)
+                    if cell in seen or not maze.is_passable(*cell, ghost=True):
+                        continue
+                    seen.add(cell)
+                    first[cell] = first.get((r, c), d)
+                    if cell == target:
+                        self.direction = first[cell]
+                        self.move(self.direction, maze)
+                        return True
+                    nxt.append(cell)
+            frontier = nxt
+        return False
 
     def _move_random(self, maze: Maze) -> None:
         """Move in a random valid direction, avoiding reversals."""
