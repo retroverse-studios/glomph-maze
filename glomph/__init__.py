@@ -1,6 +1,6 @@
 """Glomph Maze - a terminal maze-chase game, rewritten in Python from MyMan."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 CREDITS_SHORT = "Based on MyMan by Benjamin C. Wiley Sittler (1997-2009). Glomph Maze by Michael Borck. MIT licence."
 
