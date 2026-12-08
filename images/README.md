@@ -9,8 +9,8 @@ Project branding and documentation images for Glomph Maze.
 
 ## Usage
 
-These images are for project documentation, README, website, and promotional materials. They are **not** loaded by the game - game graphics are in `assets/tiles/` and `assets/sprites/`.
+These images are for project documentation, README, website, and promotional materials. They are **not** loaded by the game - the game draws in text.
 
 ## License
 
-Project branding materials - same BSD 2-Clause license as the project code.
+Project branding materials - under the same MIT licence as the project code.

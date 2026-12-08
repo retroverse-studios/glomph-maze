@@ -1,7 +1,7 @@
 # Glomph Maze
 
 <!-- BADGES:START -->
-[![c](https://img.shields.io/badge/-c-blue?style=flat-square)](https://github.com/topics/c) [![cli-game](https://img.shields.io/badge/-cli--game-blue?style=flat-square)](https://github.com/topics/cli-game) [![cmake](https://img.shields.io/badge/-cmake-blue?style=flat-square)](https://github.com/topics/cmake) [![console-game](https://img.shields.io/badge/-console--game-blue?style=flat-square)](https://github.com/topics/console-game) [![cross-platform](https://img.shields.io/badge/-cross--platform-blue?style=flat-square)](https://github.com/topics/cross-platform) [![maze-game](https://img.shields.io/badge/-maze--game-blue?style=flat-square)](https://github.com/topics/maze-game) [![ncurses](https://img.shields.io/badge/-ncurses-blue?style=flat-square)](https://github.com/topics/ncurses) [![pacman](https://img.shields.io/badge/-pacman-blue?style=flat-square)](https://github.com/topics/pacman) [![retro-gaming](https://img.shields.io/badge/-retro--gaming-blue?style=flat-square)](https://github.com/topics/retro-gaming) [![terminal](https://img.shields.io/badge/-terminal-blue?style=flat-square)](https://github.com/topics/terminal)
+[![python](https://img.shields.io/badge/-python-blue?style=flat-square)](https://github.com/topics/python) [![cli-game](https://img.shields.io/badge/-cli--game-blue?style=flat-square)](https://github.com/topics/cli-game) [![curses](https://img.shields.io/badge/-curses-blue?style=flat-square)](https://github.com/topics/curses) [![console-game](https://img.shields.io/badge/-console--game-blue?style=flat-square)](https://github.com/topics/console-game) [![cross-platform](https://img.shields.io/badge/-cross--platform-blue?style=flat-square)](https://github.com/topics/cross-platform) [![maze-game](https://img.shields.io/badge/-maze--game-blue?style=flat-square)](https://github.com/topics/maze-game) [![pacman](https://img.shields.io/badge/-pacman-blue?style=flat-square)](https://github.com/topics/pacman) [![retro-gaming](https://img.shields.io/badge/-retro--gaming-blue?style=flat-square)](https://github.com/topics/retro-gaming) [![terminal](https://img.shields.io/badge/-terminal-blue?style=flat-square)](https://github.com/topics/terminal)
 <!-- BADGES:END -->
 
 ![Glomph Mascot](images/glomph-mascot.png)
@@ -15,8 +15,9 @@ levels).
 
 ## Play
 
+Needs Python 3.10 or later and a terminal at least 60 columns wide.
+
 ```bash
-cd python
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 glomph               # MyMan's default maze
@@ -25,9 +26,11 @@ glomph pac           # a maze by name, or a path to your own maze file
 glomph --help        # all options
 ```
 
-Keys: arrows, WASD or HJKL to move; P or Esc to pause; `?` for the full
-list. See [python/README.md](python/README.md) for options, maze files
-and development.
+Optional synthesised sound (without it the game uses terminal beeps):
+
+```bash
+pip install -e ".[sound]"
+```
 
 ## Features
 
@@ -42,12 +45,77 @@ and development.
 - Two cell sizes (two columns per cell, or one for small terminals),
   colour or monochrome, terminal-beep or synthesised sound.
 
-## The C version
+## Options
 
-`src/`, `include/` and `CMakeLists.txt` hold the MyMan C engine this
-fork started from. It still builds (`cmake -B build && cmake --build
-build`) but is kept only as a reference for how MyMan behaves, and will
-be removed. New work goes into `python/`.
+| Option | Effect |
+|---|---|
+| `maze` | maze name or path to a maze file (default: `maze`) |
+| `--speed slow\|normal\|fast` | starting speed; `+`/`-` adjust it in game |
+| `--lives N` | lives to start with (default 3) |
+| `--ghosts N` | number of ghosts, 1-16 (default: the maze's own) |
+| `--size auto\|small\|tiny` | two columns per cell, or one; auto picks what fits |
+| `--no-color`, `--no-sound` | play in monochrome or silently |
+| `--demo` | start with the self-playing demo |
+| `--scores` | show the maze's high-score table |
+| `--credits` | credits and licence |
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Arrows, WASD, HJKL | move |
+| P or Esc | pause |
+| `+` / `-` | game speed |
+| M | sound on/off |
+| C | colour on/off |
+| Z | cycle cell size |
+| `!` | maze information |
+| `?` | help |
+| Q | quit |
+
+## How a game runs
+
+The game opens on a title screen; any key starts a game, and after 10
+idle seconds the game plays itself as a demo (any key takes over). When
+a game ends you are back at the title.
+
+Each level ends when every dot and power pellet is eaten. Multi-level
+maze files play level after level, and when a file runs out its mazes
+repeat (from the header's `FLIP_TO` maze), so a game only ends when the
+lives do. Following MyMan, each level runs 0.6% faster than the last,
+and frightened time starts at 7 seconds and drops by a second a level.
+Bonus fruit appears twice a level, worth 100 to 5000 points.
+
+The first ghost starts outside the house; the others leave one at a
+time, two seconds apart, at the start of each level and after each
+death. After levels 2, 5, 9, 13 and every fourth level on, a short
+cutscene plays: Glomph Maze's own gags ("Boo!", "Conga", "Dot Thief"),
+shown in turn where MyMan had its intermissions. Any key skips one.
+
+High scores are saved per maze in `~/.local/share/glomph/scores.json`
+(or under `$XDG_DATA_HOME`; set `GLOMPH_SCORES` to use another file).
+
+## Maze files
+
+Maze files are read by the same rules as MyMan's C engine: per-level
+start positions, multi-line headers, colours, zap (teleport) cells, the
+header's ghost count, and edges that wrap wherever both sides are open.
+The test suite checks that every dot in every shipped level can be
+reached. Six levels are sealed off in the maze files themselves and are
+listed in `tests/test_maze.py`.
+
+The shipped mazes are bundled into the installed package. To play mazes
+from somewhere else, point `GLOMPH_ASSETS` at a directory containing a
+`mazes/` subdirectory, or pass a maze file path directly.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest -q
+ruff check glomph tests
+mypy glomph
+```
 
 ## History
 
@@ -58,7 +126,9 @@ be removed. New work goes into `python/`.
   the code from the public domain to a permissive licence; the maze,
   tile and sprite data stayed public domain. Last release: 0.7.0.
 - **2025**: forked as Glomph Maze and modernised.
-- **2026**: rewritten in Python, which is now the main version.
+- **2026**: rewritten in Python. The C engine was kept as a reference
+  while the rewrite caught up, then removed; it remains in the git
+  history and in MyMan's own sources linked below.
 
 ## Credits and licence
 

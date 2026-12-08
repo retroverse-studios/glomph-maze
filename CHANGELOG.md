@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+- Remove the C version: the MyMan C engine (src/, include/, CMake),
+  its docs, scripts and tooling. The Python package now lives at the
+  repository root. The C code remains in git history.
+- Ghosts leave the house one at a time, two seconds apart.
+- Title screen, self-playing demo when idle (`--demo`), and original
+  cutscenes after levels 2, 5, 9, 13 and every fourth level after.
+- Faithful maze loading, ghost speeds, endless levels and difficulty
+  curve, bonus fruit, high scores, maze colours, two-column cells, and
+  in-game credits (see the git log for details).
+
+### Earlier history (MyMan and the C fork)
+
 
 - Remove accidentally committed generated files: GNUmakefile, config.status, makefile.cp (9c5fa57)
 - Add History section to README.md from original README notes; remove temp README-ORIG.md (197e8f7)

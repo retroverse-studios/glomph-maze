@@ -1,14 +1,13 @@
-# C build artifacts
-build/
-*.o
-*.d
-
 # Python
 __pycache__/
 *.pyc
 *.egg-info/
 dist/
 .venv/
+build/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
 
 # IDE
 .vscode/
@@ -16,3 +15,4 @@ dist/
 
 # OS
 .DS_Store
+._*

@@ -6,46 +6,28 @@ on:
   pull_request:
 
 jobs:
-  c-build:
+  test:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libncurses-dev cmake build-essential
-      - name: Install dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ncurses cmake
-      - name: Configure
-        # Prefix must be set at configure time: it is compiled in as the data dir.
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_INSTALL_PREFIX=/tmp/glomph-install
-      - name: Build
-        run: cmake --build build
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-      - name: Install smoke test
-        run: |
-          cmake --install build --prefix /tmp/glomph-install
-          /tmp/glomph-install/bin/glomph --version
-          cd /tmp && /tmp/glomph-install/bin/glomph -M | grep -q maze_data
-
-  python:
-    runs-on: ubuntu-latest
+        python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Install and test
-        working-directory: python
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
           pytest -q
           ruff check glomph tests
           mypy glomph
-      - name: List mazes from the installed package
-        run: glomph --list
+      - name: Build and install the wheel from the source archive
+        run: |
+          pip install build
+          python -m build
+          python -m venv /tmp/wheel-env
+          /tmp/wheel-env/bin/pip install dist/*.whl
+          cd /tmp && /tmp/wheel-env/bin/glomph --list | grep -q maze

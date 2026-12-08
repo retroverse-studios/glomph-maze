@@ -90,7 +90,7 @@ Look at existing files for format examples:
 ## Notes
 
 - All maze layouts are in the public domain
-- Original game code and framework are BSD 2-Clause licensed
+- Game code is MIT licensed; see the repository's LICENSE
 - ASCII art files use UTF-8 encoding with Unicode box-drawing characters
-- The game loads these files at runtime from hardcoded paths (`chr/`, `lvl/`, `spr/`)
-- CMake build creates symlinks in `build/` directory for development
+- The Python game reads only `mazes/`. Tiles, sprites, sounds and
+  graphics are MyMan's originals, kept for reference and future use
