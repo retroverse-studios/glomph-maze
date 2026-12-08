@@ -265,7 +265,8 @@ def test_each_level_is_faster_and_frightens_for_less(tmp_path: Path) -> None:
     assert maze.metadata.pellets == 4
     assert fright_seconds(maze, 1) == 7.0
     assert fright_seconds(maze, 3) == 5.0
-    assert fright_seconds(maze, 8) == 0.0
+    assert fright_seconds(maze, 6) == 2.0
+    assert fright_seconds(maze, 8) == 2.0  # our floor; MyMan reaches zero here
     state = create_game(maze)
     later = next_level(state, [maze])
     assert later.speed.hero_tick < state.speed.hero_tick

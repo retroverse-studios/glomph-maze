@@ -36,10 +36,14 @@ packages = ["glomph"]
 # The mazes and licences live at the repository root; bundle them.
 "assets/mazes" = "glomph/mazes"
 "assets/LICENSE" = "glomph/mazes/LICENSE"
+"assets/tiles/chr4h.txt" = "glomph/tiles/chr4h.txt"
+"assets/tiles/chr5x3.txt" = "glomph/tiles/chr5x3.txt"
+"assets/sprites/spr8h.txt" = "glomph/sprites/spr8h.txt"
+"assets/sprites/spr10x6.txt" = "glomph/sprites/spr10x6.txt"
 "LICENSE" = "glomph/LICENSE"
 
 [tool.hatch.build.targets.sdist]
-include = ["glomph", "tests", "assets/mazes", "assets/LICENSE", "LICENSE", "README.md", "ACKNOWLEDGMENTS.md"]
+include = ["glomph", "tests", "assets/mazes", "assets/tiles/chr4h.txt", "assets/tiles/chr5x3.txt", "assets/sprites/spr8h.txt", "assets/sprites/spr10x6.txt", "assets/LICENSE", "LICENSE", "README.md", "ACKNOWLEDGMENTS.md"]
 
 [tool.ruff]
 target-version = "py310"

@@ -8,17 +8,18 @@ from __future__ import annotations
 
 import contextlib
 import curses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .cp437 import UDLR
 from .cutscenes import STAGE_ROWS, Sprite
-from .entities import GhostState
+from .entities import Direction, GhostState
 from .game import MAX_HERO_TICK, MIN_HERO_TICK, GamePhase, fruit_index
 from .maze import DOOR, DOT, EMPTY, PELLET, WALL, ZAP_DOWN, ZAP_LEFT, ZAP_RIGHT, ZAP_TYPES, ZAP_UP, to_cp437
 
 if TYPE_CHECKING:
     from .game import GameState
+    from .tiles import Tileset
 
 # ── Colours ─────────────────────────────────────────────────────────────
 # Maze headers give colours as indexes into MyMan's 16-colour CGA-style
@@ -138,7 +139,9 @@ def color(index: int, *, use_color: bool = True) -> int:
 
 # ── Layout ──────────────────────────────────────────────────────────────
 
-SIZES = ("auto", "small", "tiny")
+# large and huge draw MyMan's tile and sprite files; small is two columns
+# per cell, tiny one. auto picks large if the whole maze fits, then small.
+SIZES = ("auto", "large", "huge", "small", "tiny")
 HUD_ROWS = 3  # score line, gap, status line
 
 
@@ -154,6 +157,19 @@ class View:
     maze_name: str = ""
     level_count: int = 1
     credits: str = ""
+    tilesets: dict[str, Tileset] = field(default_factory=dict)
+
+
+def pick_size(view: View, maze_width: int, maze_height: int, max_x: int, max_y: int) -> str:
+    """The size to draw at: a tileset name, "small" or "tiny"."""
+    if view.size in view.tilesets:
+        return view.size
+    large = view.tilesets.get("large")
+    if view.size == "auto" and large:
+        tw, th = large.tiles.width, large.tiles.height
+        if maze_width * tw <= max_x and maze_height * th + HUD_ROWS <= max_y:
+            return "large"
+    return "small" if cell_width(view, maze_width, maze_height, max_x, max_y) == 2 else "tiny"
 
 
 def cell_width(view: View, maze_width: int, maze_height: int, max_x: int, max_y: int) -> int:
@@ -195,6 +211,13 @@ def render(stdscr: curses.window, state: GameState, view: View | None = None) ->
     stdscr.erase()
     max_y, max_x = stdscr.getmaxyx()
     maze = state.maze
+    size = pick_size(view, maze.width, maze.height, max_x, max_y)
+    if size in view.tilesets and max_x >= 24 and max_y >= 10:
+        _render_tiled(stdscr, state, view, view.tilesets[size], max_y, max_x)
+        if view.overlay:
+            _draw_overlay(stdscr, state, view, max_y, max_x)
+        stdscr.refresh()
+        return
     cw = cell_width(view, maze.width, maze.height, max_x, max_y)
     width = maze.width * cw
 
@@ -296,6 +319,136 @@ def render(stdscr: curses.window, state: GameState, view: View | None = None) ->
         _draw_overlay(stdscr, state, view, max_y, max_x)
 
     stdscr.refresh()
+
+
+def _cell_colour(kind: str, maze_attrs: tuple[int, int, int], text: int, door: int) -> int:
+    wall, dot, pellet = maze_attrs
+    if kind == WALL:
+        return wall
+    if kind == DOT:
+        return dot
+    if kind == PELLET:
+        return pellet
+    if kind == DOOR:
+        return door
+    return text
+
+
+def _scroll(focus: int, view_size: int, total: int) -> int:
+    """First pixel of a window of view_size that keeps focus centred."""
+    if total <= view_size:
+        return 0
+    return max(0, min(total - view_size, focus - view_size // 2))
+
+
+def _render_tiled(
+    stdscr: curses.window, state: GameState, view: View, tileset: Tileset, max_y: int, max_x: int
+) -> None:
+    """Draw with MyMan's tiles and sprites, scrolling if the maze is bigger than the screen."""
+    from .tiles import fruit_sprite, ghost_sprite, hero_sprite
+
+    maze = state.maze
+    tiles, sprites = tileset.tiles, tileset.sprites
+    tw, th = tiles.width, tiles.height
+    full_w, full_h = maze.width * tw, maze.height * th
+    view_w, view_h = min(full_w, max_x), min(full_h, max_y - 2)
+    hero = state.hero
+    left = _scroll(hero.col * tw + tw // 2, view_w, full_w)
+    top = _scroll(hero.row * th + th // 2, view_h, full_h)
+    screen_x = (max_x - view_w) // 2
+    screen_y = 1 + (max_y - 2 - view_h) // 2
+
+    def pal(i: int) -> int:
+        return color(i, use_color=view.use_color)
+
+    meta = maze.metadata
+    attrs = (
+        pal(meta.mortar_color or meta.wall_color or WALL_DEFAULT),
+        pal(meta.dot_color or DOT_DEFAULT),
+        pal(meta.pellet_color or meta.dot_color or DOT_DEFAULT) | curses.A_BOLD,
+    )
+    text_attr, door_attr = pal(TEXT), pal(DOOR_COLOR)
+
+    # Off-screen buffer of characters and attributes, one per screen cell.
+    chars = [[" "] * view_w for _ in range(view_h)]
+    cattr = [[0] * view_w for _ in range(view_h)]
+
+    def stamp(px: int, py: int, rows: list[str], attr: int, transparent: bool) -> None:
+        for dy, line in enumerate(rows):
+            y = py + dy - top
+            if not 0 <= y < view_h:
+                continue
+            for dx, ch in enumerate(line):
+                x = px + dx - left
+                if 0 <= x < view_w and not (transparent and ch == " "):
+                    chars[y][x] = ch
+                    cattr[y][x] = attr
+
+    for row in range(top // th, min(maze.height, (top + view_h) // th + 1)):
+        for col in range(left // tw, min(maze.width, (left + view_w) // tw + 1)):
+            ch = maze.char_at(row, col)
+            glyph = tiles.glyph(to_cp437(ch))
+            stamp(col * tw, row * th, glyph, _cell_colour(maze.at(row, col), attrs, text_attr, door_attr), False)
+
+    def sprite(row: int, col: int, index: int, attr: int) -> None:
+        x = col * tw + tw // 2 - sprites.width // 2
+        y = row * th + th // 2 - sprites.height // 2
+        stamp(x, y, sprites.glyph(index), attr, True)
+
+    frame = state.tick_number
+    fr, fc = state.fruit_cell
+    if state.fruit_timer > 0:
+        fruit = fruit_index(state.level)
+        sprite(fr, fc, fruit_sprite(fruit), pal(sprites.colors.get(fruit_sprite(fruit), FRUIT_COLORS[fruit])))
+    elif state.fruit_score_timer > 0:
+        stamp(fc * tw + tw // 2 - 2, fr * th + th // 2, [str(state.fruit_points)], pal(FRUIT_SCORE), True)
+
+    for ghost in state.ghosts:
+        flashing = ghost.state == GhostState.FRIGHTENED and ghost.frightened_timer < 8 and frame % 2 == 0
+        index = ghost_sprite(ghost.state, ghost.direction, frame // 2, flashing)
+        if ghost.state == GhostState.FRIGHTENED:
+            sprite(ghost.row, ghost.col, index, pal(FLASH if flashing else FRIGHTENED) | curses.A_BOLD)
+        elif ghost.state == GhostState.EYES:
+            sprite(ghost.row, ghost.col, index, pal(EYES))
+        else:
+            # MyMan draws a ghost as its body with the eyes sprite on top.
+            body = pal(GHOST_COLORS[ghost.color_index % len(GHOST_COLORS)]) | curses.A_BOLD
+            sprite(ghost.row, ghost.col, index, body)
+            sprite(ghost.row, ghost.col, ghost_sprite(GhostState.EYES, ghost.direction, 0, False), pal(EYES))
+
+    moving = hero.direction != Direction.NONE and state.phase == GamePhase.PLAYING
+    hero_index = hero_sprite(hero.direction, frame if moving else 1)
+    if state.phase == GamePhase.DYING:
+        sprite(hero.row, hero.col, hero_index, pal(GAME_OVER if frame % 2 else HERO) | curses.A_BOLD)
+    elif hero.alive:
+        sprite(hero.row, hero.col, hero_index, pal(HERO) | curses.A_BOLD)
+
+    message = {
+        GamePhase.READY: (meta.ready_text, HERO),
+        GamePhase.GAME_OVER: (meta.gameover_text, GAME_OVER),
+        GamePhase.WON: ("LEVEL COMPLETE!", HERO),
+    }.get(state.phase)
+    if message:
+        text, colour = message
+        y = (meta.msg_row or maze.height // 2) * th + th // 2
+        stamp(left + max(0, (view_w - len(text)) // 2), y, [text], pal(colour) | curses.A_BOLD, False)
+
+    for y in range(view_h):
+        x = 0
+        while x < view_w:
+            end = x
+            while end < view_w and cattr[y][end] == cattr[y][x]:
+                end += 1
+            _put(stdscr, screen_y + y, screen_x + x, "".join(chars[y][x:end]), cattr[y][x])
+            x = end
+
+    lives = HERO_CHARS["left"] * min(state.lives, 8)
+    hud = f" SCORE {state.score:>6}  HI {max(view.best, state.score):>6}  LV {state.level:<3} {lives}"
+    _put(stdscr, screen_y - 1, screen_x, hud[:view_w].ljust(view_w), pal(SCORE))
+    speed_pct = round((MAX_HERO_TICK - state.speed.hero_tick) / (MAX_HERO_TICK - MIN_HERO_TICK) * 100)
+    sound = "" if view.sound_on else "  MUTE"
+    status = f" DOTS {state.dots_eaten}/{state.total_dots}  SPD {speed_pct}%{sound}  ?=Help "
+    _put(stdscr, screen_y + view_h, screen_x, status[:view_w].ljust(view_w), pal(TEXT))
 
 
 def overlay_lines(state: GameState, view: View) -> list[str]:

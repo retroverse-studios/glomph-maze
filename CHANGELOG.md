@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+- Large and huge sizes drawn with MyMan's own tile and sprite art
+  (chr4h/spr8h and chr5x3/spr10x6), scrolling to follow the hero when
+  the maze is bigger than the terminal. Auto picks large when it fits.
+- Fright time never drops below 2 seconds (MyMan's reaches zero at
+  level 8).
 - Remove the C version: the MyMan C engine (src/, include/, CMake),
   its docs, scripts and tooling. The Python package now lives at the
   repository root. The C code remains in git history.

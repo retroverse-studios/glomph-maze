@@ -42,8 +42,9 @@ pip install -e ".[sound]"
   house one at a time, bonus fruit, extra lives and saved high scores.
 - A title screen, a self-playing demo when idle, and original cutscenes
   between levels.
-- Two cell sizes (two columns per cell, or one for small terminals),
-  colour or monochrome, terminal-beep or synthesised sound.
+- Four sizes, from MyMan's own tile art down to one column per cell,
+  with scrolling for big mazes; colour or monochrome; terminal-beep or
+  synthesised sound.
 
 ## Options
 
@@ -53,7 +54,7 @@ pip install -e ".[sound]"
 | `--speed slow\|normal\|fast` | starting speed; `+`/`-` adjust it in game |
 | `--lives N` | lives to start with (default 3) |
 | `--ghosts N` | number of ghosts, 1-16 (default: the maze's own) |
-| `--size auto\|small\|tiny` | two columns per cell, or one; auto picks what fits |
+| `--size auto\|large\|huge\|small\|tiny` | cell size (see below); auto picks large if the whole maze fits, else small |
 | `--no-color`, `--no-sound` | play in monochrome or silently |
 | `--demo` | start with the self-playing demo |
 | `--scores` | show the maze's high-score table |
@@ -73,6 +74,17 @@ pip install -e ".[sound]"
 | `?` | help |
 | Q | quit |
 
+## Sizes
+
+- **large**: MyMan's own bitmap tiles and sprites, four columns by two
+  rows per cell. The default maze needs a 112x65 terminal to fit whole.
+- **huge**: MyMan's ASCII-art set, five columns by three rows per cell.
+- **small**: two columns per cell, which fits an 80x40 terminal.
+- **tiny**: one column per cell.
+
+Large and huge scroll to follow the hero when the maze is bigger than
+the terminal. Z cycles the sizes in game.
+
 ## How a game runs
 
 The game opens on a title screen; any key starts a game, and after 10
@@ -83,7 +95,8 @@ Each level ends when every dot and power pellet is eaten. Multi-level
 maze files play level after level, and when a file runs out its mazes
 repeat (from the header's `FLIP_TO` maze), so a game only ends when the
 lives do. Following MyMan, each level runs 0.6% faster than the last,
-and frightened time starts at 7 seconds and drops by a second a level.
+and frightened time starts at 7 seconds and drops by a second a level,
+to a floor of 2 seconds (our own; MyMan's reaches zero at level 8).
 Bonus fruit appears twice a level, worth 100 to 5000 points.
 
 The first ghost starts outside the house; the others leave one at a

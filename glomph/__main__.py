@@ -29,6 +29,7 @@ from .maze import Maze, find_mazes, load_maze
 from .renderer import HELP_LINES, SIZES, View, init_colors, render, render_cutscene, render_title, stage_width
 from .scores import best_score, high_scores, record_score, scores_path
 from .sound import SoundEngine
+from .tiles import load_tilesets
 
 DEFAULT_MAZE = "maze"  # MyMan's own default layout
 TITLE_IDLE_SECONDS = 10  # idle this long on the title screen and the demo starts
@@ -145,7 +146,8 @@ def handle_key(key: int, state: GameState, sound: SoundEngine, view: View, stdsc
     elif key in (ord("c"), ord("C")):
         view.use_color = not view.use_color
     elif key in (ord("z"), ord("Z")):
-        view.size = SIZES[(SIZES.index(view.size) + 1) % len(SIZES)]
+        sizes = [s for s in SIZES if s in ("auto", "small", "tiny") or s in view.tilesets]
+        view.size = sizes[(sizes.index(view.size) + 1) % len(sizes)] if view.size in sizes else "auto"
     elif key in (ord("r"), ord("R"), 12):  # R or Ctrl-L: redraw
         stdscr.clear()
     elif key in (ord("+"), ord("=")):
@@ -342,7 +344,10 @@ def main() -> None:
     parser.add_argument("--lives", type=int, default=3, metavar="N", help="lives to start with (default: 3)")
     parser.add_argument("--ghosts", type=int, metavar="N", help="number of ghosts, 1-16 (default: the maze's own)")
     parser.add_argument(
-        "--size", choices=SIZES, default="auto", help="cell size: small is two columns per cell, tiny is one"
+        "--size", choices=SIZES, default="auto", help=(
+            "cell size: large and huge use MyMan's tile art and scroll if needed;"
+            " small is two columns per cell, tiny one"
+        )
     )
     parser.add_argument("--no-color", action="store_true", help="play without colour")
     parser.add_argument("--no-sound", action="store_true", help="disable sound effects")
@@ -386,6 +391,7 @@ def main() -> None:
         maze_name=maze_path.stem,
         level_count=len(levels),
         credits=CREDITS_SHORT,
+        tilesets=load_tilesets(find_assets_dir()),
     )
     session = Session(levels, maze_path.stem, args.speed, args.lives, args.ghosts)
 

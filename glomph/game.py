@@ -33,6 +33,10 @@ SCATTER_CHASE_WAVES = [
 # ghosts round.
 FRIGHT_SECONDS_START = 7.0
 FRIGHT_SECONDS_STEP = 1.0
+# Our own floor: MyMan's fright time reaches zero at level 8, after which a
+# pellet only turns the ghosts round. We keep two seconds so pellets still
+# matter late in a game.
+FRIGHT_SECONDS_MIN = 2.0
 # The game gets 0.6% faster every level, until it is twice as fast.
 SPEEDUP_PER_LEVEL = 1000 / 166667
 MAX_SPEEDUP = 2.0
@@ -83,7 +87,7 @@ def _complexity(maze: Maze) -> float:
 
 def fright_seconds(maze: Maze, level: int) -> float:
     """How long ghosts stay frightened after a pellet on this level."""
-    base = max(0.0, FRIGHT_SECONDS_START - FRIGHT_SECONDS_STEP * (level - 1))
+    base = max(FRIGHT_SECONDS_MIN, FRIGHT_SECONDS_START - FRIGHT_SECONDS_STEP * (level - 1))
     pellets = maze.metadata.pellets or 4
     return base * _complexity(maze) * 4 / pellets
 
