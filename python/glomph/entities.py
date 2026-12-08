@@ -41,6 +41,10 @@ SCATTER_TARGETS = [
 ]
 
 
+# A ghost never moves more than this many cells in one tick.
+MAX_STEPS_PER_TICK = 4.0
+
+
 def _opposite(d: Direction) -> Direction:
     if d == Direction.UP:
         return Direction.DOWN
@@ -69,10 +73,10 @@ class Entity:
     def move(self, direction: Direction, maze: Maze) -> bool:
         """Try to move in a direction. Returns True if moved.
 
-        Columns wrap (tunnels); rows never wrap.
+        Both axes wrap when the cell on the far edge is open.
         """
         dr, dc = direction.value
-        new_row = self.row + dr
+        new_row = (self.row + dr) % maze.height
         new_col = (self.col + dc) % maze.width
         if maze.is_passable(new_row, new_col, ghost=self.can_pass_door):
             self.row = new_row
@@ -87,18 +91,30 @@ class Hero(Entity):
     next_direction: Direction = Direction.NONE
     alive: bool = True
 
+    def can_go(self, direction: Direction, maze: Maze) -> bool:
+        """True if the hero can leave its cell in this direction.
+
+        A zap cell can always be left the way it points: the hero jumps
+        to the matching zap instead of stepping into the next cell.
+        """
+        dr, dc = direction.value
+        if maze.zap_exit(self.row, self.col, dr, dc) is not None:
+            return True
+        return maze.is_passable((self.row + dr) % maze.height, (self.col + dc) % maze.width)
+
     def update(self, maze: Maze) -> None:
         """Move hero, trying queued direction first."""
-        if self.next_direction != Direction.NONE:
-            dr, dc = self.next_direction.value
-            new_row = self.row + dr
-            new_col = (self.col + dc) % maze.width
-            if maze.is_passable(new_row, new_col):
-                self.direction = self.next_direction
-                self.next_direction = Direction.NONE
+        if self.next_direction != Direction.NONE and self.can_go(self.next_direction, maze):
+            self.direction = self.next_direction
+            self.next_direction = Direction.NONE
 
         if self.direction != Direction.NONE:
-            self.move(self.direction, maze)
+            dr, dc = self.direction.value
+            landing = maze.zap_exit(self.row, self.col, dr, dc)
+            if landing is not None:
+                self.row, self.col = landing
+            else:
+                self.move(self.direction, maze)
 
 
 @dataclass
@@ -110,25 +126,11 @@ class Ghost(Entity):
     home_col: int = 0
     frightened_timer: int = 0
     color_index: int = 0  # 0=Blinky(red), 1=Pinky(pink), 2=Inky(cyan), 3=Clyde(orange)
-    move_counter: int = 0  # For speed control — ghosts move every N ticks
+    move_budget: float = 0.0  # Fraction of a cell owed; see steps_due()
     scatter_timer: int = 0
 
-    def update(
-        self,
-        maze: Maze,
-        hero_row: int,
-        hero_col: int,
-        hero_direction: Direction,
-        blinky: Ghost | None = None,
-        tick_number: int = 0,
-        move_every: int = 2,
-    ) -> None:
-        """Move ghost based on its current AI personality and state.
-
-        `move_every` is the speed control: the ghost moves once per that
-        many ticks (eyes always move every tick). State timers tick on
-        every call regardless of movement.
-        """
+    def tick_timers(self) -> None:
+        """Count down the frightened/scatter timers. Call once per game tick."""
         if self.state == GhostState.FRIGHTENED:
             self.frightened_timer -= 1
             if self.frightened_timer <= 0:
@@ -138,10 +140,27 @@ class Ghost(Entity):
             if self.scatter_timer <= 0:
                 self.state = GhostState.HUNTING
 
-        self.move_counter += 1
-        if self.state != GhostState.EYES and self.move_counter % max(1, move_every) != 0:
-            return
+    def steps_due(self, speed: float) -> int:
+        """How many cells to move this tick at `speed` cells per tick.
 
+        Fractions carry over: at 0.85 the ghost moves on most ticks and
+        sits out roughly one in seven, so it is a little slower than the
+        hero instead of exactly as fast or half as fast.
+        """
+        self.move_budget += max(0.0, min(speed, MAX_STEPS_PER_TICK))
+        steps = int(self.move_budget)
+        self.move_budget -= steps
+        return steps
+
+    def step(
+        self,
+        maze: Maze,
+        hero_row: int,
+        hero_col: int,
+        hero_direction: Direction,
+        blinky: Ghost | None = None,
+    ) -> None:
+        """Move one cell according to the ghost's state and personality."""
         if self.state == GhostState.FRIGHTENED:
             self._move_random(maze)
 
@@ -149,9 +168,9 @@ class Ghost(Entity):
             self._move_toward(maze, self.home_row, self.home_col)
             if self.row == self.home_row and self.col == self.home_col:
                 self.state = GhostState.HUNTING
+                self.move_budget = 0.0  # no leftover eyes-speed steps
 
         elif self.state == GhostState.SCATTER:
-            # Move toward scatter corner (timer already ticked above)
             sr, sc = SCATTER_TARGETS[self.color_index % 4]
             target_r = sr if sr >= 0 else maze.height + sr
             target_c = sc if sc >= 0 else maze.width + sc
@@ -228,7 +247,7 @@ class Ghost(Entity):
             if d == opposite:
                 continue
             dr, dc = d.value
-            new_row = self.row + dr
+            new_row = (self.row + dr) % maze.height
             new_col = (self.col + dc) % maze.width
             if maze.is_passable(new_row, new_col, ghost=True):
                 dist = _distance_sq(new_row, new_col, target_row, target_col)
@@ -253,7 +272,7 @@ class Ghost(Entity):
             if d == opposite:
                 continue
             dr, dc = d.value
-            new_row = self.row + dr
+            new_row = (self.row + dr) % maze.height
             new_col = (self.col + dc) % maze.width
             if maze.is_passable(new_row, new_col, ghost=True):
                 options.append(d)

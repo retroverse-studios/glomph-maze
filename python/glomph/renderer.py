@@ -11,7 +11,8 @@ import curses
 from typing import TYPE_CHECKING
 
 from .entities import GhostState
-from .game import GamePhase
+from .game import MAX_HERO_TICK, MIN_HERO_TICK, GamePhase
+from .maze import DOOR, DOT, EMPTY, PELLET, WALL, ZAP_DOWN, ZAP_LEFT, ZAP_RIGHT, ZAP_TYPES, ZAP_UP, to_cp437
 
 if TYPE_CHECKING:
     from .game import GameState
@@ -44,6 +45,15 @@ HERO_CHARS = {
     "down": "v",
     "none": "●",
 }
+
+
+ZAP_CHARS = {ZAP_LEFT: "<", ZAP_RIGHT: ">", ZAP_UP: "^", ZAP_DOWN: "v"}
+
+
+def to_ascii(ch: str) -> str:
+    """Plain ASCII form of a maze character (fullwidth letters included)."""
+    code = to_cp437(ch)
+    return chr(code) if 0x20 <= code < 0x7F else " "
 
 
 def init_colors() -> None:
@@ -94,14 +104,21 @@ def render(stdscr: curses.window, state: GameState) -> None:
             ch = maze.char_at(row, col)
             cell_type = maze.at(row, col)
 
-            if cell_type == "wall":
-                _draw_ch(stdscr, maze_y + row, offset_x + col, ch, COLOR_WALL)
-            elif cell_type == "dot":
+            if cell_type == WALL:
+                # Blocking cells keep their own character: wall pieces,
+                # but also the digits and filler some mazes decorate with.
+                _draw_ch(stdscr, maze_y + row, offset_x + col, ch if ch.isprintable() else " ", COLOR_WALL)
+            elif cell_type == DOT:
                 _draw_ch(stdscr, maze_y + row, offset_x + col, "·", COLOR_DOT)
-            elif cell_type == "pellet":
+            elif cell_type == PELLET:
                 _draw_ch(stdscr, maze_y + row, offset_x + col, "●", COLOR_PELLET | curses.A_BOLD)
-            elif cell_type == "door":
+            elif cell_type == DOOR:
                 _draw_ch(stdscr, maze_y + row, offset_x + col, "─", COLOR_WALL)
+            elif cell_type in ZAP_TYPES:
+                _draw_ch(stdscr, maze_y + row, offset_x + col, ZAP_CHARS[cell_type], COLOR_TEXT)
+            elif cell_type == EMPTY and (ch == "!" or "A" <= to_ascii(ch) <= "Z"):
+                # Walkable lettering drawn into the maze floor.
+                _draw_ch(stdscr, maze_y + row, offset_x + col, to_ascii(ch), COLOR_TEXT)
             else:
                 _draw_ch(stdscr, maze_y + row, offset_x + col, " ", COLOR_TEXT)
 
@@ -157,7 +174,7 @@ def render(stdscr: curses.window, state: GameState) -> None:
     # Draw bottom bar
     bottom_y = maze_y + maze.height + 1
     if bottom_y < max_y:
-        speed_pct = int((1.0 - (state.speed.hero_tick - 0.04) / 0.26) * 100)
+        speed_pct = round((MAX_HERO_TICK - state.speed.hero_tick) / (MAX_HERO_TICK - MIN_HERO_TICK) * 100)
         dots_text = f" DOTS: {state.dots_eaten}/{state.total_dots}  SPD:{speed_pct:>3}%  Q=Quit P=Pause +/-=Speed "
         _draw_str(stdscr, bottom_y, offset_x, dots_text[: maze.width].ljust(maze.width), COLOR_TEXT)
 

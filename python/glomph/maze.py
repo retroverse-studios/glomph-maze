@@ -1,15 +1,28 @@
 """Maze loading and representation.
 
-Parses the text-based maze format used by MyMan/Glomph.
-Each maze file has a header line with dimensions and metadata,
-followed by a grid of characters representing walls, dots, pellets, etc.
+Parses the text maze format used by MyMan/Glomph, following the C engine
+(src/maze_io.c, include/utils.h) so both read every maze the same way:
+
+- The header is `LEVELS WIDTHxHEIGHT[~FLAGS] KEY=VALUE ...`. A backslash
+  at the end of a line continues the header onto the next line.
+- The grid follows as a stream of characters. Line breaks are ignored;
+  each row is simply the next WIDTH characters.
+- Each character is converted to its CP437 code, and that code decides
+  what the cell is. Anything that is not explicitly open floor blocks
+  movement, which is how decorative text and filler around a maze stay
+  out of play.
+- Position keys such as RHERO may hold a comma-separated list with one
+  value per level. Level N uses entry N modulo the list length.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
+
+from .cp437 import FULLWIDTH, HALFWIDTH
 
 # Maze cell types
 WALL = "wall"
@@ -18,19 +31,85 @@ PELLET = "pellet"
 EMPTY = "empty"
 DOOR = "door"
 TUNNEL = "tunnel"
+# Zap cells teleport the hero to the matching opposite zap in the same
+# row or column when left in the direction they point.
+ZAP_LEFT = "zap_left"
+ZAP_RIGHT = "zap_right"
+ZAP_UP = "zap_up"
+ZAP_DOWN = "zap_down"
 
-# Characters that represent walls (box-drawing and block chars)
-WALL_CHARS = set("═║╔╗╚╝╞╡╠╣╦╩╬╨╥╰╯╭╮─│■▌▐█▀▄╢╕╒╓╖╘╙╜╛┌┐└┘├┤┬┴┼")
-DOT_CHARS = set("·.∙・")  # Includes U+30FB (Katakana middle dot)
-PELLET_CHARS = set("oO●◉◆")
-DOOR_CHARS = set("≡=")
-TUNNEL_CHARS = set("~")
-EMPTY_CHARS = set("\u3000")  # Fullwidth space (CJK mazes)
+ZAP_TYPES = (ZAP_LEFT, ZAP_RIGHT, ZAP_UP, ZAP_DOWN)
+
+MAX_LEVELS = 100
+MAX_SIDE = 512
+MAX_GHOSTS = 16
+
+_LINE_BREAKS = "\r\n\v\f\x85  "
+
+
+def _build_cp437_lookup() -> dict[int, int]:
+    """Unicode code point -> CP437 code, in the C engine's search order."""
+    lookup: dict[int, int] = {}
+    for code, uni in enumerate(HALFWIDTH):
+        lookup.setdefault(uni, code)
+    # The fullwidth table is searched from 0x20 upward, then 0x00-0x1F.
+    for code in list(range(0x20, 0x100)) + list(range(0x20)):
+        lookup.setdefault(FULLWIDTH[code], code)
+    return lookup
+
+
+_CP437 = _build_cp437_lookup()
+
+
+def to_cp437(ch: str) -> int:
+    """Convert one character to its CP437 code (unknown -> space)."""
+    u = ord(ch)
+    if u < 0x80:
+        return u
+    code = _CP437.get(u)
+    if code is not None:
+        return code
+    if 0xFF01 <= u <= 0xFF5F:  # fullwidth ASCII
+        return u - 0xFF00 + 0x20
+    return 0x20
+
+
+def _classify_code(c: int) -> str:
+    """Classify a CP437 code into a cell type (ISOPEN & co. in utils.h)."""
+    if c in (249, ord(".")):
+        return DOT
+    if c in (254, ord("o")):
+        return PELLET
+    if c in (ord("<"), 174):
+        return ZAP_LEFT
+    if c in (ord(">"), 175):
+        return ZAP_RIGHT
+    if c == ord("^"):
+        return ZAP_UP
+    if c == ord("v"):
+        return ZAP_DOWN
+    if c in (ord("="), ord(":"), 240, 255):
+        return DOOR
+    if c == ord("~"):
+        return TUNNEL
+    if c in (ord(" "), ord("!"), ord("l")) or ord("A") <= c <= ord("Z"):
+        return EMPTY
+    return WALL
+
+
+@cache
+def _classify_char(ch: str) -> str:
+    """Classify a maze character into a cell type."""
+    return _classify_code(to_cp437(ch))
 
 
 @dataclass
 class MazeMetadata:
-    """Metadata parsed from the maze header line."""
+    """Header metadata, resolved for one level.
+
+    Rows and columns are in cells; a value of N.5 means the middle of
+    cell N, so `int()` gives the cell.
+    """
 
     about: str = ""
     ready_text: str = "READY!"
@@ -45,6 +124,7 @@ class MazeMetadata:
     fruit_col: float = 0.0
     msg_row: int = 0
     msg_col: int = 0
+    ghosts: int = 4
 
 
 @dataclass
@@ -61,18 +141,15 @@ class Maze:
     def at(self, row: int, col: int) -> str:
         """Get cell type at position.
 
-        Columns wrap (tunnels connect the left and right edges); rows do
-        not — outside the top/bottom edge is a wall.
+        Both axes wrap, as in the C engine: walking off one edge enters
+        the opposite edge, provided the cell there is open. Mazes use
+        this for side tunnels and, less often, vertical ones.
         """
-        if not 0 <= row < self.height:
-            return WALL
-        return self.cell_types[row][col % self.width]
+        return self.cell_types[row % self.height][col % self.width]
 
     def char_at(self, row: int, col: int) -> str:
         """Get display character at position."""
-        if not 0 <= row < self.height:
-            return " "
-        return self.grid[row][col % self.width]
+        return self.grid[row % self.height][col % self.width]
 
     def is_passable(self, row: int, col: int, *, ghost: bool = False) -> bool:
         """Check if a cell can be walked through.
@@ -87,73 +164,179 @@ class Maze:
     def is_wall(self, row: int, col: int) -> bool:
         return self.at(row, col) == WALL
 
+    def nearest_passable(self, row: int, col: int, *, ghost: bool = False) -> tuple[int, int]:
+        """Closest passable cell to (row, col); the cell itself if none exists.
+
+        Header positions can sit on the line between two cells or, in a
+        few shipped levels, inside a wall. This snaps them into play.
+        """
+        row = min(max(row, 0), self.height - 1)
+        col = min(max(col, 0), self.width - 1)
+        if self.is_passable(row, col, ghost=ghost):
+            return row, col
+        best = (row, col)
+        best_dist = -1
+        for r in range(self.height):
+            for c in range(self.width):
+                if self.is_passable(r, c, ghost=ghost):
+                    dist = (r - row) ** 2 + (c - col) ** 2
+                    if best_dist < 0 or dist < best_dist:
+                        best, best_dist = (r, c), dist
+        return best
+
+    def zap_exit(self, row: int, col: int, dr: int, dc: int) -> tuple[int, int] | None:
+        """Where the hero lands when leaving the zap at (row, col).
+
+        Returns None unless the cell is a zap pointing along (dr, dc) and
+        a matching opposite zap exists further along that row or column
+        (wrapping around the edge).
+        """
+        pairs = {
+            (0, -1): (ZAP_LEFT, ZAP_RIGHT),
+            (0, 1): (ZAP_RIGHT, ZAP_LEFT),
+            (-1, 0): (ZAP_UP, ZAP_DOWN),
+            (1, 0): (ZAP_DOWN, ZAP_UP),
+        }
+        pair = pairs.get((dr, dc))
+        if pair is None:
+            return None
+        here, partner = pair
+        if self.at(row, col) != here:
+            return None
+        span = self.width if dc else self.height
+        for step in range(1, span):
+            r = (row + dr * step) % self.height
+            c = (col + dc * step) % self.width
+            if self.cell_types[r][c] == partner:
+                return r, c
+        return None
+
     def remove_dot(self, row: int, col: int) -> str | None:
         """Remove and return dot/pellet at position, or None."""
-        if not 0 <= row < self.height:
-            return None
-        cell = self.cell_types[row][col % self.width]
+        row %= self.height
+        col %= self.width
+        cell = self.cell_types[row][col]
         if cell in (DOT, PELLET):
-            self.cell_types[row][col % self.width] = EMPTY
-            self.grid[row][col % self.width] = " "
+            self.cell_types[row][col] = EMPTY
+            self.grid[row][col] = " "
             self.dot_count -= 1
             return cell
         return None
 
 
-def _classify_char(ch: str) -> str:
-    """Classify a maze character into a cell type."""
-    if ch in WALL_CHARS:
-        return WALL
-    if ch in DOT_CHARS:
-        return DOT
-    if ch in PELLET_CHARS:
-        return PELLET
-    if ch in DOOR_CHARS:
-        return DOOR
-    if ch in TUNNEL_CHARS:
-        return TUNNEL
-    if ch in EMPTY_CHARS:
-        return EMPTY
-    return EMPTY
+# ── Header parsing ──────────────────────────────────────────────────────
+
+_TEXT_KEYS = {"ABOUT": "about", "READY": "ready_text", "GAMEOVER": "gameover_text"}
+_LIST_KEYS = (
+    "RHERO",
+    "CHERO",
+    "RGHOST",
+    "CGHOST",
+    "ROGHOST",
+    "COGHOST",
+    "RFRUIT",
+    "CFRUIT",
+    "RMSG",
+    "CMSG",
+    "GHOSTS",
+)
+
+_WORD_RE = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
+_ESCAPE_RE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|.)", re.S)
 
 
-def _parse_metadata(header_rest: str) -> MazeMetadata:
-    """Parse key=value pairs from the maze header."""
+def _split_header(text: str) -> tuple[str, str]:
+    """Split file text into the header (continuations joined) and the body."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt in "\r\n\v\f":
+                # Backslash-newline: the header continues on the next line.
+                i += 2
+                if nxt == "\r" and i < n and text[i] == "\n":
+                    i += 1
+                continue
+            out.append(c + nxt)
+            i += 2
+            continue
+        if c in _LINE_BREAKS:
+            break
+        out.append(c)
+        i += 1
+    return "".join(out), text[i:]
+
+
+def _unescape(value: str) -> str:
+    def repl(m: re.Match[str]) -> str:
+        esc = m.group(1)
+        if esc[0] == "x" and len(esc) > 1:
+            return chr(int(esc[1:], 16))
+        return esc
+
+    return _ESCAPE_RE.sub(repl, value)
+
+
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        return _unescape(value[1:-1])
+    return value
+
+
+@dataclass
+class _Header:
+    """Raw header values for a whole file, before per-level resolution."""
+
+    text: dict[str, str] = field(default_factory=dict)
+    lists: dict[str, list[float]] = field(default_factory=dict)
+
+    def pick(self, key: str, level: int, default: float) -> float:
+        values = self.lists.get(key)
+        return values[level % len(values)] if values else default
+
+
+def _parse_header_args(header_rest: str) -> _Header:
+    """Parse the KEY=VALUE words that follow the dimensions."""
+    parsed = _Header()
+    for match in _WORD_RE.finditer(header_rest):
+        key, value = match.group(1).upper(), _unquote(match.group(2))
+        if key in _TEXT_KEYS:
+            parsed.text[key] = value
+        elif key in _LIST_KEYS:
+            try:
+                numbers = [float(part) for part in re.split(r"[,\s]+", value.strip()) if part]
+            except ValueError:
+                raise ValueError(f"Invalid maze header: {key}={value!r} is not a list of numbers") from None
+            if numbers:
+                parsed.lists[key] = numbers
+    return parsed
+
+
+def _level_metadata(header: _Header, level: int, width: int, height: int) -> MazeMetadata:
+    """Resolve header values for one level, with the C engine's defaults."""
     meta = MazeMetadata()
+    for key, attr in _TEXT_KEYS.items():
+        if key in header.text:
+            setattr(meta, attr, header.text[key])
 
-    for match in re.finditer(r'(\w+)="([^"]*)"', header_rest):
-        key, value = match.group(1).upper(), match.group(2)
-        if key == "ABOUT":
-            meta.about = value
-        elif key == "READY":
-            meta.ready_text = value
-        elif key == "GAMEOVER":
-            meta.gameover_text = value
-
-    for match in re.finditer(r"(\w+)=(-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?)*)", header_rest):
-        key, value = match.group(1).upper(), match.group(2)
-        if key == "RHERO":
-            meta.hero_row = float(value.split(",")[0])
-        elif key == "CHERO":
-            meta.hero_col = float(value.split(",")[0])
-        elif key == "RGHOST":
-            meta.ghost_row = float(value.split(",")[0])
-        elif key == "CGHOST":
-            meta.ghost_col = float(value.split(",")[0])
-        elif key == "ROGHOST":
-            meta.ghost_row_offset = float(value.split(",")[0])
-        elif key == "COGHOST":
-            meta.ghost_col_offset = float(value.split(",")[0])
-        elif key == "RFRUIT":
-            meta.fruit_row = float(value.split(",")[0])
-        elif key == "CFRUIT":
-            meta.fruit_col = float(value.split(",")[0])
-        elif key == "RMSG":
-            meta.msg_row = int(float(value.split(",")[0]))
-        elif key == "CMSG":
-            meta.msg_col = int(float(value.split(",")[0]))
-
+    meta.hero_col = header.pick("CHERO", level, width * 0.5)
+    meta.hero_row = header.pick("RHERO", level, 23.5)
+    meta.fruit_row = header.pick("RFRUIT", level, 17.5)
+    meta.fruit_col = header.pick("CFRUIT", level, meta.hero_col)
+    meta.ghost_row = header.pick("RGHOST", level, meta.fruit_row - 3.0)
+    meta.ghost_col = header.pick("CGHOST", level, meta.hero_col)
+    meta.ghost_row_offset = header.pick("ROGHOST", level, 3.0)
+    meta.ghost_col_offset = header.pick("COGHOST", level, 2.0)
+    msg_row = int(header.pick("RMSG", level, 17))
+    meta.msg_row = msg_row if 0 <= msg_row < height else height // 2
+    meta.msg_col = int(header.pick("CMSG", level, 9))
+    meta.ghosts = max(1, min(MAX_GHOSTS, int(header.pick("GHOSTS", level, 4))))
     return meta
+
+
+# ── Loading ─────────────────────────────────────────────────────────────
 
 
 def load_maze(path: Path) -> list[Maze]:
@@ -161,124 +344,64 @@ def load_maze(path: Path) -> list[Maze]:
 
     Returns a list of Maze objects (one per level in the file).
     """
-    text = path.read_text(encoding="utf-8-sig")  # Handle BOM
-    lines = text.split("\n")
+    # Undecodable bytes become U+FFFD, which reads as a blank cell, as in C.
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    header, body = _split_header(text)
 
-    if not lines:
-        raise ValueError(f"Empty maze file: {path}")
-
-    # Parse header
-    header = lines[0].strip()
-    header_match = re.match(r"(\d+)\s+(\d+)[xX](\d+)(.*)", header)
+    header_match = re.match(r"\s*(\d+)\s+(\d+)[xX](\d+)(?:~\d+)?(.*)", header, re.S)
     if not header_match:
-        raise ValueError(f"Invalid maze header: {header}")
+        raise ValueError(f"Invalid maze header: {header[:80]}")
 
     num_levels = int(header_match.group(1))
     width = int(header_match.group(2))
     height = int(header_match.group(3))
-    header_rest = header_match.group(4)
 
-    if not (1 <= num_levels <= 100 and 1 <= width <= 512 and 1 <= height <= 512):
+    if not (1 <= num_levels <= MAX_LEVELS and 1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE):
         raise ValueError(f"Maze dimensions too large or invalid: {num_levels} levels of {width}x{height}")
 
-    metadata = _parse_metadata(header_rest)
+    args = _parse_header_args(header_match.group(4))
 
-    # Parse grid data (starting from line 1)
+    # The grid is a stream of cells; line breaks carry no meaning.
+    cells = [ch for ch in body if ch not in _LINE_BREAKS]
+    needed = num_levels * width * height
+    if len(cells) < needed:
+        raise ValueError(
+            f"Truncated maze file: expected {num_levels} levels of {width}x{height} "
+            f"({needed} cells) but found {len(cells)} in {path}"
+        )
+
     mazes: list[Maze] = []
-    line_idx = 1
-
-    for _ in range(num_levels):
+    pos = 0
+    for level in range(num_levels):
         grid: list[list[str]] = []
         cell_types: list[list[str]] = []
         dot_count = 0
 
         for _row in range(height):
-            if line_idx >= len(lines):
-                raise ValueError(f"Truncated maze file: expected {height} rows per level in {path}")
-            raw_line = lines[line_idx]
-            line_idx += 1
-
-            # Pad or truncate to width
-            row_chars = list(raw_line[:width])
-            row_chars.extend(" " * (width - len(row_chars)))
-
-            row_types: list[str] = []
-            for ch in row_chars:
-                ct = _classify_char(ch)
-                if ct in (DOT, PELLET):
-                    dot_count += 1
-                row_types.append(ct)
-
+            row_chars = cells[pos : pos + width]
+            pos += width
+            row_types = [_classify_char(ch) for ch in row_chars]
+            dot_count += sum(1 for ct in row_types if ct in (DOT, PELLET))
             grid.append(row_chars)
             cell_types.append(row_types)
 
-        # Auto-detect hero position if not in metadata
-        level_meta = MazeMetadata(
-            about=metadata.about,
-            ready_text=metadata.ready_text,
-            gameover_text=metadata.gameover_text,
-            hero_row=metadata.hero_row,
-            hero_col=metadata.hero_col,
-            ghost_row=metadata.ghost_row,
-            ghost_col=metadata.ghost_col,
-            ghost_row_offset=metadata.ghost_row_offset,
-            ghost_col_offset=metadata.ghost_col_offset,
-            fruit_row=metadata.fruit_row,
-            fruit_col=metadata.fruit_col,
-            msg_row=metadata.msg_row,
-            msg_col=metadata.msg_col,
+        meta = _level_metadata(args, level, width, height)
+
+        maze = Maze(
+            width=width,
+            height=height,
+            grid=grid,
+            cell_types=cell_types,
+            dot_count=dot_count,
+            metadata=meta,
         )
-
-        # If hero column not set, find one near the center of the hero's row
-        if level_meta.hero_col == 0.0:
-            hero_r = int(level_meta.hero_row) if level_meta.hero_row > 0 else height * 3 // 4
-            # Search outward from center
-            center = width // 2
-            found_col = False
-            for offset in range(width):
-                for c in (center + offset, center - offset):
-                    if (
-                        0 <= c < width
-                        and hero_r < len(cell_types)
-                        and cell_types[hero_r][c] in (DOT, EMPTY)
-                    ):
-                        level_meta.hero_col = float(c)
-                        found_col = True
-                        break
-                if found_col:
-                    break
-
-        # If hero row not set either, search lower half
-        if level_meta.hero_row == 0.0:
-            for r in range(height - 1, height // 2, -1):
-                for c in range(width):
-                    if (
-                        r < len(cell_types)
-                        and c < len(cell_types[r])
-                        and cell_types[r][c] in (DOT, EMPTY)
-                    ):
-                        level_meta.hero_row = float(r)
-                        level_meta.hero_col = float(c)
-                        break
-                if level_meta.hero_row != 0.0:
-                    break
-
-        # If ghost position not set, find the center
-        if level_meta.ghost_row == 0.0:
-            level_meta.ghost_row = float(height // 2)
-        if level_meta.ghost_col == 0.0:
-            level_meta.ghost_col = float(width // 2)
-
-        mazes.append(
-            Maze(
-                width=width,
-                height=height,
-                grid=grid,
-                cell_types=cell_types,
-                dot_count=dot_count,
-                metadata=level_meta,
-            )
-        )
+        # Safety net for mazes with no (or a wrong) hero position: start
+        # on the nearest cell the hero can actually stand on.
+        hero_r, hero_c = int(meta.hero_row), int(meta.hero_col)
+        if not (0 <= hero_r < height and 0 <= hero_c < width and maze.is_passable(hero_r, hero_c)):
+            spot = maze.nearest_passable(hero_r, hero_c)
+            meta.hero_row, meta.hero_col = float(spot[0]), float(spot[1])
+        mazes.append(maze)
 
     return mazes
 
@@ -288,4 +411,4 @@ def find_mazes(assets_dir: Path) -> list[Path]:
     maze_dir = assets_dir / "mazes"
     if not maze_dir.exists():
         return []
-    return sorted(p for p in maze_dir.glob("*.txt") if p.stat().st_size > 0)
+    return sorted(p for p in maze_dir.glob("*.txt") if p.stat().st_size > 0 and not p.name.startswith("._"))

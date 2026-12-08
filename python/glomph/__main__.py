@@ -123,9 +123,9 @@ def game_loop(stdscr: curses.window, state: GameState, sound: SoundEngine, level
 
         # Speed controls
         if key == ord("+") or key == ord("="):
-            state.speed.hero_tick = max(0.04, state.speed.hero_tick - 0.02)
+            state.speed.set_hero_tick(state.speed.hero_tick - 0.02)
         elif key == ord("-") or key == ord("_"):
-            state.speed.hero_tick = min(0.30, state.speed.hero_tick + 0.02)
+            state.speed.set_hero_tick(state.speed.hero_tick + 0.02)
 
         # Direction input
         if key == curses.KEY_UP or key == ord("k") or key == ord("w"):

@@ -8,7 +8,6 @@ from enum import Enum
 from .entities import Direction, Ghost, GhostState, Hero
 from .maze import DOT, PELLET, Maze
 
-NUM_GHOSTS = 4
 PELLET_DURATION = 40  # Ticks of frightened mode
 GHOST_SCORE_SEQUENCE = [200, 400, 800, 1600]
 EXTRA_LIFE_SCORES = [10000, 50000]
@@ -21,6 +20,11 @@ SCATTER_CHASE_WAVES = [
     (50, 200),
     (50, 0),  # Final: 5s scatter then permanent chase
 ]
+
+
+# Limits for the in-game +/- speed control (seconds per hero move).
+MIN_HERO_TICK = 0.04
+MAX_HERO_TICK = 0.30
 
 
 class GamePhase(Enum):
@@ -40,9 +44,30 @@ class SpeedConfig:
     fright_tick: float = 0.18  # Ghost speed when frightened
     eyes_tick: float = 0.06  # Ghost eyes speed (fast return)
 
-    def move_every(self, seconds_per_move: float) -> int:
-        """Convert a seconds-per-move rate into hero ticks per move."""
-        return max(1, round(seconds_per_move / self.hero_tick))
+    def cells_per_tick(self, seconds_per_move: float) -> float:
+        """Cells a ghost covers per game tick, given its seconds per move.
+
+        The game ticks once per hero move, so this is the ghost's speed
+        relative to the hero: below 1 is slower, above 1 is faster.
+        """
+        return self.hero_tick / max(seconds_per_move, 0.001)
+
+    def ghost_speed(self, state: GhostState) -> float:
+        """Cells per tick for a ghost in the given state."""
+        if state == GhostState.FRIGHTENED:
+            return self.cells_per_tick(self.fright_tick)
+        if state == GhostState.EYES:
+            return self.cells_per_tick(self.eyes_tick)
+        return self.cells_per_tick(self.ghost_base)
+
+    def set_hero_tick(self, hero_tick: float) -> None:
+        """Change the overall game speed, keeping ghosts in proportion."""
+        hero_tick = max(MIN_HERO_TICK, min(MAX_HERO_TICK, hero_tick))
+        factor = hero_tick / self.hero_tick
+        self.hero_tick = hero_tick
+        self.ghost_base *= factor
+        self.fright_tick *= factor
+        self.eyes_tick *= factor
 
     @classmethod
     def slow(cls) -> SpeedConfig:
@@ -92,6 +117,26 @@ class GameState:
         return self.speed.hero_tick
 
 
+def ghost_start(maze: Maze, index: int) -> tuple[int, int]:
+    """Starting cell for ghost `index`, laid out as the C engine does.
+
+    The header gives the ghost-house centre (RGHOST, CGHOST) and two
+    offsets. The first ghost (Blinky) starts ROGHOST rows above the
+    centre, outside the house. The second starts on the centre, the
+    third and fourth COGHOST columns to its left and right. Any further
+    ghosts start on the centre.
+    """
+    meta = maze.metadata
+    row, col = meta.ghost_row, meta.ghost_col
+    if index == 0 and meta.ghosts > 1:
+        row -= meta.ghost_row_offset
+    elif index == 2:
+        col -= meta.ghost_col_offset
+    elif index == 3:
+        col += meta.ghost_col_offset
+    return maze.nearest_passable(int(row), int(col), ghost=True)
+
+
 def create_game(maze: Maze, speed: SpeedConfig | None = None) -> GameState:
     """Create a new game from a maze."""
     meta = maze.metadata
@@ -101,19 +146,11 @@ def create_game(maze: Maze, speed: SpeedConfig | None = None) -> GameState:
         col=int(meta.hero_col),
     )
 
+    home_row, home_col = maze.nearest_passable(int(meta.ghost_row), int(meta.ghost_col), ghost=True)
     ghosts: list[Ghost] = []
-    ghost_row = int(meta.ghost_row)
-    ghost_col = int(meta.ghost_col)
-
-    for i in range(NUM_GHOSTS):
-        g = Ghost(
-            row=ghost_row + int(meta.ghost_row_offset) * (i % 2),
-            col=ghost_col + int(meta.ghost_col_offset) * (i // 2),
-            home_row=ghost_row,
-            home_col=ghost_col,
-            color_index=i,
-        )
-        ghosts.append(g)
+    for i in range(meta.ghosts):
+        row, col = ghost_start(maze, i)
+        ghosts.append(Ghost(row=row, col=col, home_row=home_row, home_col=home_col, color_index=i))
 
     state = GameState(
         maze=maze,
@@ -234,29 +271,15 @@ def tick(state: GameState) -> list[str]:
     # Update scatter/chase waves
     _update_scatter_chase(state)
 
-    # Move ghosts with personality AI (speeds from SpeedConfig)
+    # Move ghosts one cell at a time, checking for a catch after every
+    # step so a fast ghost cannot skip over the hero.
     blinky = state.ghosts[0] if state.ghosts else None
     for ghost in state.ghosts:
-        if ghost.state == GhostState.FRIGHTENED:
-            every = state.speed.move_every(state.speed.fright_tick)
-        else:
-            every = state.speed.move_every(state.speed.ghost_base)
-        # Eyes return at double speed when eyes_tick allows two steps/tick.
-        steps = 2 if (ghost.state == GhostState.EYES and state.speed.eyes_tick * 2 <= state.speed.hero_tick) else 1
-        for _ in range(steps):
-            ghost.update(
-                state.maze,
-                state.hero.row,
-                state.hero.col,
-                state.hero.direction,
-                blinky=blinky,
-                tick_number=state.tick_number,
-                move_every=every,
-            )
-
-    # Check collisions after ghost movement too
-    if _check_collisions(state, events):
-        return events
+        ghost.tick_timers()
+        for _ in range(ghost.steps_due(state.speed.ghost_speed(ghost.state))):
+            ghost.step(state.maze, state.hero.row, state.hero.col, state.hero.direction, blinky=blinky)
+            if _check_collisions(state, events):
+                return events
 
     # Extra lives: each threshold awards once, however large the jump was.
     for threshold in EXTRA_LIFE_SCORES:
@@ -308,12 +331,9 @@ def _reset_positions(state: GameState) -> None:
     state.hero.next_direction = Direction.NONE
     state.hero.alive = True
 
-    ghost_row = int(meta.ghost_row)
-    ghost_col = int(meta.ghost_col)
     for i, ghost in enumerate(state.ghosts):
-        ghost.row = ghost_row + int(meta.ghost_row_offset) * (i % 2)
-        ghost.col = ghost_col + int(meta.ghost_col_offset) * (i // 2)
+        ghost.row, ghost.col = ghost_start(state.maze, i)
         ghost.state = GhostState.HUNTING
         ghost.direction = Direction.UP
         ghost.frightened_timer = 0
-        ghost.move_counter = 0
+        ghost.move_budget = 0.0

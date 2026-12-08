@@ -22,7 +22,7 @@ def playing(tmp_path: Path, text: str = OPEN):
     # Keep ghosts deterministic: one ghost, parked far from the hero.
     state.ghosts = state.ghosts[:1]
     state.ghosts[0].row, state.ghosts[0].col = 3, 5
-    state.ghosts[0].move_counter = 0  # odd after increment -> stays put
+    state.speed.ghost_base = 1000.0  # ghosts effectively parked unless a test says otherwise
     state.hero.row, state.hero.col = 1, 1
     state.hero.direction = Direction.NONE
     state.hero.next_direction = Direction.NONE
@@ -34,7 +34,6 @@ def test_scatter_ghost_is_still_deadly(tmp_path: Path) -> None:
     ghost = state.ghosts[0]
     ghost.row, ghost.col = state.hero.row, state.hero.col
     ghost.state = GhostState.SCATTER
-    ghost.move_counter = 0
     events = tick(state)
     assert "death" in events
     assert state.lives == 2
@@ -45,7 +44,7 @@ def test_hero_stepping_onto_ghost_dies_before_ghost_moves(tmp_path: Path) -> Non
     ghost = state.ghosts[0]
     ghost.row, ghost.col = 1, 2
     ghost.state = GhostState.HUNTING
-    ghost.move_counter = 1  # would move this tick if it got the chance
+    ghost.move_budget = 1.0  # would move this tick if it got the chance
     state.hero.direction = Direction.RIGHT
     events = tick(state)
     assert "death" in events
@@ -59,7 +58,6 @@ def test_extra_life_awarded_on_large_jump_and_only_once(tmp_path: Path) -> None:
     ghost.row, ghost.col = state.hero.row, state.hero.col
     ghost.state = GhostState.FRIGHTENED
     ghost.frightened_timer = 50
-    ghost.move_counter = 0
     events = tick(state)  # +200 for the ghost -> 10100, crossing 10000
     assert state.score == 10100
     assert "extra_life" in events
@@ -78,14 +76,59 @@ def test_level_not_won_while_pellet_remains(tmp_path: Path) -> None:
     assert state2.phase != GamePhase.WON
 
 
-def test_hero_does_not_wrap_vertically(tmp_path: Path) -> None:
+def test_hero_wraps_vertically_through_open_edges(tmp_path: Path) -> None:
+    # Same rule as the C engine: leaving the top edge enters the bottom
+    # edge when the cell there is open (vertical tunnels rely on it).
     text = "1 5x4\n#...#\n#...#\n#...#\n#...#\n"
     state = playing(tmp_path, text)
     state.ghosts = []
     state.hero.row, state.hero.col = 0, 2
     state.hero.direction = Direction.UP
     tick(state)
+    assert state.hero.row == 3
+
+
+def test_hero_does_not_wrap_into_a_wall(tmp_path: Path) -> None:
+    text = "1 5x4\n#...#\n#...#\n#...#\n#####\n"
+    state = playing(tmp_path, text)
+    state.ghosts = []
+    state.hero.row, state.hero.col = 0, 2
+    state.hero.direction = Direction.UP
+    tick(state)
     assert state.hero.row == 0
+
+
+def test_zap_cells_teleport_the_hero(tmp_path: Path) -> None:
+    # Leaving '<' leftward lands on the matching '>' further left
+    # (wrapping round the edge), even though a wall is in the way.
+    text = "1 7x3\n#######\n#<.#.>#\n#######\n"
+    state = playing(tmp_path, text)
+    state.ghosts = []
+    state.hero.row, state.hero.col = 1, 1
+    state.hero.next_direction = Direction.LEFT
+    tick(state)
+    assert (state.hero.row, state.hero.col) == (1, 5)
+    # Carrying on leftward from the '>' is an ordinary step.
+    tick(state)
+    assert (state.hero.row, state.hero.col) == (1, 4)
+
+
+def test_ghosts_start_in_c_engine_layout(tmp_path: Path) -> None:
+    text = (
+        "1 7x5 RGHOST=3.5 CGHOST=3.5 ROGHOST=2 COGHOST=1 RHERO=1.5 CHERO=1.5\n"
+        "#######\n#.....#\n###=###\n#     #\n#######\n"
+    )
+    state = create_game(load(tmp_path, text)[0])
+    cells = [(g.row, g.col) for g in state.ghosts]
+    # Blinky above the house, then centre, left and right inside it.
+    assert cells == [(1, 3), (3, 3), (3, 2), (3, 4)]
+
+
+def test_ghost_count_comes_from_the_header(tmp_path: Path) -> None:
+    text = "2 5x3 GHOSTS=2,6 RHERO=1.5 CHERO=1.5\n#####\n#.  #\n#####\n#####\n#.  #\n#####\n"
+    mazes = load(tmp_path, text)
+    assert len(create_game(mazes[0]).ghosts) == 2
+    assert len(create_game(mazes[1]).ghosts) == 6
 
 
 def test_hero_cannot_enter_ghost_house_door(tmp_path: Path) -> None:
@@ -106,3 +149,70 @@ def test_next_level_preserves_score_and_lives(tmp_path: Path) -> None:
     assert advanced.score == 1230
     assert advanced.lives == 2
     assert advanced.maze is mazes[1]
+
+
+def ghost_cells_moved(tmp_path: Path, ticks: int, **speed: float) -> int:
+    """Cells one hunting ghost covers in `ticks` ticks on a long loop."""
+    ring = "1 12x3\n############\n            \n############\n"
+    state = create_game(load(tmp_path, ring)[0])
+    state.phase = GamePhase.PLAYING
+    state.maze.dot_count = 1  # keep the level from being "won"
+    state.ghosts = state.ghosts[:1]
+    for name, value in speed.items():
+        setattr(state.speed, name, value)
+    ghost = state.ghosts[0]
+    ghost.state = GhostState.HUNTING
+    ghost.scatter_timer = 0
+    state.wave_index = 99  # no scatter/chase changes during the test
+    ghost.row, ghost.col = 1, 6
+    state.hero.row, state.hero.col = 1, 0
+    moved = 0
+    for _ in range(ticks):
+        # Keep the hero directly behind the ghost so it never gets caught
+        # and the ghost, which cannot reverse, keeps running the loop.
+        state.hero.col = (ghost.col + 6) % 12
+        state.hero.direction = Direction.NONE
+        before = ghost.col
+        tick(state)
+        moved += (before - ghost.col) % 12 if ghost.direction == Direction.LEFT else (ghost.col - before) % 12
+    return moved
+
+
+def test_ghosts_are_slightly_slower_than_the_hero_at_normal_speed(tmp_path: Path) -> None:
+    # 0.12s per hero move against 0.14s per ghost move: six cells in seven ticks.
+    moved = ghost_cells_moved(tmp_path, 700)
+    assert 595 <= moved <= 605
+
+
+def test_speed_presets_all_keep_ghosts_slower_but_moving(tmp_path: Path) -> None:
+    from glomph.game import SpeedConfig
+
+    for preset in (SpeedConfig.slow(), SpeedConfig.normal(), SpeedConfig.fast()):
+        chase = preset.ghost_speed(GhostState.HUNTING)
+        fright = preset.ghost_speed(GhostState.FRIGHTENED)
+        assert 0.75 < chase < 1.0
+        assert 0.5 < fright < chase
+        assert preset.ghost_speed(GhostState.EYES) >= 2.0
+
+
+def test_in_game_speed_change_keeps_ghost_ratio(tmp_path: Path) -> None:
+    from glomph.game import SpeedConfig
+
+    speed = SpeedConfig.normal()
+    before = speed.ghost_speed(GhostState.HUNTING)
+    for _ in range(3):
+        speed.set_hero_tick(speed.hero_tick - 0.02)
+    assert speed.hero_tick < 0.07
+    assert abs(speed.ghost_speed(GhostState.HUNTING) - before) < 1e-9
+
+
+def test_fast_ghost_cannot_jump_over_the_hero(tmp_path: Path) -> None:
+    state = playing(tmp_path)
+    state.speed.ghost_base = state.speed.hero_tick / 3  # three cells per tick
+    ghost = state.ghosts[0]
+    ghost.state = GhostState.HUNTING
+    ghost.direction = Direction.LEFT
+    ghost.row, ghost.col = 1, 5
+    state.hero.row, state.hero.col = 1, 3  # two cells away, standing still
+    events = tick(state)
+    assert "death" in events
