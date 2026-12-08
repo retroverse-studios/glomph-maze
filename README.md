@@ -15,7 +15,7 @@ levels).
 
 ## Play
 
-**In your browser:** <https://retroverse-studios.github.io/glomph-maze/play/>
+**In your browser:** <https://glomph-maze.retroverse.studio/play/>
 (the same Python game, running on Pyodide).
 
 **In your terminal** (Python 3.10 or later):

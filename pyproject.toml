@@ -22,8 +22,8 @@ classifiers = [
 dependencies = ["windows-curses>=2.3; sys_platform == 'win32'"]
 
 [project.urls]
-Homepage = "https://retroverse-studios.github.io/glomph-maze/"
-Play = "https://retroverse-studios.github.io/glomph-maze/play/"
+Homepage = "https://glomph-maze.retroverse.studio/"
+Play = "https://glomph-maze.retroverse.studio/play/"
 Repository = "https://github.com/retroverse-studios/glomph-maze"
 Issues = "https://github.com/retroverse-studios/glomph-maze/issues"
 Changelog = "https://github.com/retroverse-studios/glomph-maze/blob/main/CHANGELOG.md"
