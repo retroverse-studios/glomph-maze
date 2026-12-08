@@ -22,7 +22,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
           pytest -q
-          ruff check glomph tests
+          ruff check glomph tests tools web/play/py
           mypy glomph
       - name: Build and install the wheel from the source archive
         run: |

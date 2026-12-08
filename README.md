@@ -15,22 +15,26 @@ levels).
 
 ## Play
 
-Needs Python 3.10 or later and a terminal at least 60 columns wide.
+**In your browser:** <https://retroverse-studios.github.io/glomph-maze/play/>
+(the same Python game, running on Pyodide).
+
+**In your terminal** (Python 3.10 or later):
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
+pipx install glomph-maze     # or: uv tool install glomph-maze, or: pip install glomph-maze
 glomph               # MyMan's default maze
 glomph --list        # every maze, with what inspired it
 glomph pac           # a maze by name, or a path to your own maze file
 glomph --help        # all options
 ```
 
-Optional synthesised sound (without it the game uses terminal beeps):
+**One file, no install:** download `glomph.pyz` from the
+[latest release](https://github.com/retroverse-studios/glomph-maze/releases/latest)
+and run `python3 glomph.pyz`.
 
-```bash
-pip install -e ".[sound]"
-```
+On Windows, pip installs `windows-curses` for you; use Windows Terminal.
+For synthesised sound instead of terminal beeps, install
+`"glomph-maze[sound]"`.
 
 ## Features
 
@@ -124,11 +128,31 @@ from somewhere else, point `GLOMPH_ASSETS` at a directory containing a
 ## Development
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
-ruff check glomph tests
+ruff check glomph tests tools web/play/py
 mypy glomph
 ```
+
+The website and browser version live in `web/`. `web/play/` loads the
+game's wheel into [Pyodide](https://pyodide.org) and swaps in small
+stand-ins for `curses` and `simpleaudio` (`web/play/py/`) that draw on
+a canvas and play sound with Web Audio. The game's screens are Python
+generators that return how long to wait before the next frame, so the
+browser runs them from a timer while the terminal sleeps. The Pages
+workflow builds the wheel and publishes `web/` on every push to `main`.
+To try it locally:
+
+```bash
+python -m build --wheel && cp dist/*.whl web/play/
+printf '{"wheel": "%s", "version": "dev"}' "$(basename dist/*.whl)" > web/play/build.json
+python -m http.server -d web 8000   # then open http://localhost:8000/play/
+```
+
+Releases: `python -m build && python tools/build_pyz.py` makes the
+wheel, the source archive and `dist/glomph.pyz`; upload the first two
+to PyPI with twine and attach all three to a GitHub release.
 
 ## History
 

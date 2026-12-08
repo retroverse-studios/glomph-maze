@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glomph Maze: a terminal maze-chase game</title>
+<meta name="description" content="Eat the dots, dodge the ghosts. A maze-chase game for the terminal with 241 mazes, built on MyMan. Play in your browser or install with pip.">
+<meta property="og:title" content="Glomph Maze">
+<meta property="og:description" content="A terminal maze-chase game with 241 mazes. Play in your browser or install with pip.">
+<meta property="og:image" content="screenshot.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./">GLOMPH MAZE</a>
+  <nav>
+    <a href="#install">Install</a>
+    <a href="#features">Features</a>
+    <a href="#credits">Credits</a>
+    <a href="https://github.com/retroverse-studios/glomph-maze">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="copy">
+      <h1>Eat the dots.<br>Dodge the ghosts.<br><span>In your terminal.</span></h1>
+      <p>Glomph Maze is a maze-chase game drawn in text. It plays all 241 mazes from
+        <a href="https://sourceforge.net/projects/myman/">MyMan</a>, the 1998 terminal game it grew from:
+        more than 1,100 levels.</p>
+      <div class="actions">
+        <a class="button" href="play/">Play in your browser</a>
+        <a class="button button--ghost" href="#install">Install</a>
+      </div>
+      <p class="note">The browser version is the same Python game, running on Pyodide.</p>
+    </div>
+    <figure class="shot">
+      <img src="screenshot.png" width="696" height="784" alt="Glomph Maze in large size: green maze walls, orange dots, four ghosts leaving the ghost house and the yellow hero.">
+    </figure>
+  </section>
+
+  <section id="install" class="band">
+    <h2>Install</h2>
+    <p>Glomph Maze needs Python 3.10 or later. It runs in any terminal on macOS and Linux,
+      and in Windows Terminal (pip adds the curses support Windows needs).</p>
+    <div class="cards">
+      <div class="card">
+        <h3>With pipx or uv</h3>
+        <pre><code>pipx install glomph-maze
+glomph</code></pre>
+        <p>or <code>uv tool install glomph-maze</code>. Either one keeps the game in its own environment.</p>
+      </div>
+      <div class="card">
+        <h3>With pip</h3>
+        <pre><code>pip install glomph-maze
+glomph</code></pre>
+        <p>Add <code>"glomph-maze[sound]"</code> for synthesised sound instead of terminal beeps.</p>
+      </div>
+      <div class="card">
+        <h3>One file, no install</h3>
+        <pre><code>python3 glomph.pyz</code></pre>
+        <p>Download <a href="https://github.com/retroverse-studios/glomph-maze/releases/latest/download/glomph.pyz">glomph.pyz</a>
+          from the latest release and run it with Python.</p>
+      </div>
+    </div>
+    <p class="keys"><strong>Keys:</strong> arrows, WASD or HJKL to move &middot; P or Esc to pause &middot;
+      Z to change size &middot; M for sound &middot; ? for help &middot; Q to quit.
+      <code>glomph --list</code> shows every maze; <code>glomph pac</code> plays one by name.</p>
+  </section>
+
+  <section id="features" class="band">
+    <h2>What's in it</h2>
+    <ul class="features">
+      <li><strong>241 mazes</strong>, read by the same rules as MyMan's engine: per-level layouts, colours, teleports and tunnels.</li>
+      <li><strong>Four ghost personalities</strong> with scatter and chase waves. They leave the house one at a time.</li>
+      <li><strong>Endless play</strong>: mazes repeat once a file runs out, a little faster every level.</li>
+      <li><strong>Four sizes</strong>, from MyMan's own tile art down to one column per cell. Big mazes scroll.</li>
+      <li><strong>A demo</strong> that plays itself when the title screen sits idle.</li>
+      <li><strong>Cutscenes</strong> between levels, with our own gags.</li>
+      <li><strong>Bonus fruit</strong>, extra lives and a saved high-score table for every maze.</li>
+      <li><strong>Your own mazes</strong>: they're text files. Pass a path to play one.</li>
+    </ul>
+  </section>
+
+  <section id="credits" class="band about">
+    <img src="mascot.png" width="420" height="219" alt="Glomph, a round white mascot in a green Glomph Maze t-shirt.">
+    <div>
+      <h2>Credits</h2>
+      <p>Glomph Maze is built on <a href="https://sourceforge.net/projects/myman/">MyMan</a>,
+        written by Benjamin C. Wiley Sittler between 1997 and 2009. MyMan's C engine was
+        rewritten in Python for Glomph Maze. The mazes, tiles and sprites are MyMan's, which
+        its authors placed in the public domain.</p>
+      <p>The code is under the MIT licence. Pac-Man is a trademark of Bandai Namco
+        Entertainment; Glomph Maze, like MyMan, is unofficial and not affiliated with it.</p>
+      <p>A <a href="https://retroverse.studio">Retroverse Studios</a> game.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <a href="https://retroverse.studio">Retroverse Studios</a> &middot;
+  <a href="https://github.com/retroverse-studios/glomph-maze">Source on GitHub</a> &middot;
+  <a href="https://pypi.org/project/glomph-maze/">PyPI</a>
+</footer>
+</body>
+</html>

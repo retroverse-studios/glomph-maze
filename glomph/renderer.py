@@ -345,7 +345,7 @@ def _render_tiled(
     stdscr: curses.window, state: GameState, view: View, tileset: Tileset, max_y: int, max_x: int
 ) -> None:
     """Draw with MyMan's tiles and sprites, scrolling if the maze is bigger than the screen."""
-    from .tiles import fruit_sprite, ghost_sprite, hero_sprite
+    from .tiles import CLEAR, fruit_sprite, ghost_sprite, hero_sprite
 
     maze = state.maze
     tiles, sprites = tileset.tiles, tileset.sprites
@@ -380,8 +380,8 @@ def _render_tiled(
                 continue
             for dx, ch in enumerate(line):
                 x = px + dx - left
-                if 0 <= x < view_w and not (transparent and ch == " "):
-                    chars[y][x] = ch
+                if 0 <= x < view_w and not (transparent and ch == CLEAR):
+                    chars[y][x] = " " if ch == CLEAR else ch
                     cattr[y][x] = attr
 
     for row in range(top // th, min(maze.height, (top + view_h) // th + 1)):
@@ -401,7 +401,7 @@ def _render_tiled(
         fruit = fruit_index(state.level)
         sprite(fr, fc, fruit_sprite(fruit), pal(sprites.colors.get(fruit_sprite(fruit), FRUIT_COLORS[fruit])))
     elif state.fruit_score_timer > 0:
-        stamp(fc * tw + tw // 2 - 2, fr * th + th // 2, [str(state.fruit_points)], pal(FRUIT_SCORE), True)
+        stamp(fc * tw + tw // 2 - 2, fr * th + th // 2, [str(state.fruit_points)], pal(FRUIT_SCORE), False)
 
     for ghost in state.ghosts:
         flashing = ghost.state == GhostState.FRIGHTENED and ghost.frightened_timer < 8 and frame % 2 == 0

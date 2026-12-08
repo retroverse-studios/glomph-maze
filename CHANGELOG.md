@@ -4,8 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.0.0 - 2026-12-08
 
+- Play in the browser: the same game on Pyodide, with a canvas
+  terminal, Web Audio sound and saved high scores.
+- Website on GitHub Pages; single-file `glomph.pyz` download.
+- Windows: pip installs `windows-curses`.
 - Large and huge sizes drawn with MyMan's own tile and sprite art
   (chr4h/spr8h and chr5x3/spr10x6), scrolling to follow the hero when
   the maze is bigger than the terminal. Auto picks large when it fits.

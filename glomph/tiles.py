@@ -7,8 +7,9 @@ with `:` and holding up to W characters (short lines pad with spaces).
 This follows readfont() in MyMan's src/sprite_io.c.
 
 Each maze cell draws as the tile for its character's CP437 code. Sprites
-are twice a tile in each direction and centred on their cell. Spaces in
-a sprite are transparent.
+are twice a tile in each direction and centred on their cell. In a
+sprite, CP437 code 0 (written as U+2008 in the files) is transparent and
+a space is opaque, which is how the eyes cut pupils out of a ghost.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ TILESETS = {
     "large": ("chr4h.txt", "spr8h.txt"),
     "huge": ("chr5x3.txt", "spr10x6.txt"),
 }
+
+CLEAR = "\u2008"  # CP437 code 0: transparent in a sprite, blank in a tile
 
 # Sprite numbers, from MyMan's include/utils.h.
 SPRITE_FRUIT = 0x00

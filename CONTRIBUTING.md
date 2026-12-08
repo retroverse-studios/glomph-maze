@@ -17,7 +17,7 @@ pip install -e ".[dev]"
 
 ```bash
 pytest -q
-ruff check glomph tests
+ruff check glomph tests tools web/play/py
 mypy glomph
 ```
 
@@ -36,8 +36,11 @@ glomph/          the game
   renderer.py    curses drawing
   scores.py      saved high scores
   sound.py       synthesised sound or terminal beeps
+  tiles.py       MyMan's tile and sprite files (large and huge sizes)
   __main__.py    command line, title screen and game loop
 tests/           pytest suite
+web/             website (GitHub Pages) and the browser version in web/play/
+tools/           release helpers (build_pyz.py)
 assets/mazes/    the 241 maze files (public domain, CC0)
 assets/          MyMan's tiles, sprites, sounds and graphics (CC0)
 ```

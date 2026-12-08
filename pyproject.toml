@@ -4,18 +4,29 @@ build-backend = "hatchling.build"
 
 [project]
 name = "glomph-maze"
-version = "0.8.0"
-description = "Terminal maze-chase game in the style of Pac-Man, a Python rewrite of MyMan"
+dynamic = ["version"]
+description = "A terminal maze-chase game with 241 mazes, rewritten in Python from MyMan"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [{ name = "RetroVerse Studios" }, { name = "Benjamin C. Wiley Sittler (original MyMan)" }]
 keywords = ["game", "maze", "terminal", "retro", "curses", "myman"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
     "Environment :: Console :: Curses",
     "Topic :: Games/Entertainment :: Arcade",
 ]
+
+dependencies = ["windows-curses>=2.3; sys_platform == 'win32'"]
+
+[project.urls]
+Homepage = "https://retroverse-studios.github.io/glomph-maze/"
+Play = "https://retroverse-studios.github.io/glomph-maze/play/"
+Repository = "https://github.com/retroverse-studios/glomph-maze"
+Issues = "https://github.com/retroverse-studios/glomph-maze/issues"
+Changelog = "https://github.com/retroverse-studios/glomph-maze/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 sound = ["simpleaudio>=1.0.4"]
@@ -23,6 +34,9 @@ dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
 
 [project.scripts]
 glomph = "glomph.__main__:main"
+
+[tool.hatch.version]
+path = "glomph/__init__.py"
 
 [tool.hatch.build]
 # macOS writes ._* metadata files on external drives; never ship them.

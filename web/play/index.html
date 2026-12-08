@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play Glomph Maze</title>
+<meta name="description" content="Play Glomph Maze, a terminal maze-chase game, in your browser.">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+<header class="bar">
+  <a class="home" href="../">&larr; Glomph Maze</a>
+  <label class="pick">Maze
+    <select id="maze" disabled><option>loading&hellip;</option></select>
+  </label>
+  <span class="keys">Arrows or WASD move &middot; P pause &middot; Z size &middot; M sound &middot; ? help</span>
+</header>
+<main id="stage">
+  <canvas id="screen" tabindex="0" aria-label="Glomph Maze game screen"></canvas>
+  <div id="status" role="status">
+    <p class="title">GLOMPH MAZE</p>
+    <p id="status-text">Loading Python&hellip;</p>
+    <p class="small">The game runs in Python, in your browser, with Pyodide. The first load is about 10 MB.</p>
+  </div>
+</main>
+<script src="https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js"></script>
+<script src="play.js"></script>
+</body>
+</html>

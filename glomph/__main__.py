@@ -17,6 +17,7 @@ import curses
 import os
 import sys
 import time
+from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,11 +107,17 @@ def print_scores(maze: str) -> None:
         print(f"  {place:>2}. {s.score:>7}  level {s.level:<3} {s.day}")
 
 
-def wait_for_key(stdscr: curses.window) -> int:
-    stdscr.nodelay(False)
-    key = stdscr.getch()
-    stdscr.nodelay(True)
-    return key
+# The screens below are generators: each `yield` hands back how many
+# seconds to wait before the next frame. The terminal sleeps for that
+# long (see drive()); the browser build schedules the next frame with a
+# timer instead, so the same code runs in both without blocking.
+Frames = Generator[float, None, None]
+
+
+def drive(frames: Generator[float, None, object]) -> None:
+    """Run a screen generator in the terminal, sleeping between frames."""
+    for delay in frames:
+        time.sleep(delay)
 
 
 def read_keys(stdscr: curses.window) -> list[int]:
@@ -159,7 +166,7 @@ def handle_key(key: int, state: GameState, sound: SoundEngine, view: View, stdsc
     return True
 
 
-def play_cutscene(stdscr: curses.window, view: View, level: int) -> None:
+def play_cutscene(stdscr: curses.window, view: View, level: int) -> Frames:
     """Show the scene that follows `level`; any key skips it."""
     scene = scene_for_level(level)
     curses.flushinp()
@@ -170,7 +177,7 @@ def play_cutscene(stdscr: curses.window, view: View, level: int) -> None:
             return
         width = stage_width(stdscr.getmaxyx()[1])
         render_cutscene(stdscr, view, scene.title, scene.draw(frame, width))
-        time.sleep(1 / FPS / 2)
+        yield 1 / FPS / 2
 
 
 def game_loop(
@@ -181,7 +188,7 @@ def game_loop(
     view: View,
     *,
     demo: bool = False,
-) -> tuple[GameState, str]:
+) -> Generator[float, None, tuple[GameState, str]]:
     """Run one game. Returns the final state and how it ended: "quit",
     "game_over", or, in demo mode, "interrupted" (a key) or "timeout".
     """
@@ -198,7 +205,7 @@ def game_loop(
 
         if view.overlay:
             render(stdscr, state, view)
-            time.sleep(0.05)
+            yield 0.05
             last_tick = time.monotonic()
             continue
 
@@ -206,7 +213,7 @@ def game_loop(
         if demo and now > demo_end:
             return state, "timeout"
         if now - last_tick < state.tick_rate:
-            time.sleep(0.01)  # Small sleep to avoid busy-wait
+            yield min(0.01, state.tick_rate - (now - last_tick))
             continue
         last_tick = now
 
@@ -218,16 +225,16 @@ def game_loop(
 
         if state.phase == GamePhase.GAME_OVER:
             render(stdscr, state, view)
-            time.sleep(1.0 if demo else 2.0)
+            yield 1.0 if demo else 2.0
             curses.flushinp()
             return state, "game_over"
 
         if state.phase == GamePhase.WON:
             render(stdscr, state, view)
-            time.sleep(1.5)
+            yield 1.5
             curses.flushinp()
             if not demo and is_intermission_level(state.level):
-                play_cutscene(stdscr, view, state.level)
+                yield from play_cutscene(stdscr, view, state.level)
             # Mazes repeat when the file runs out, faster each time.
             state = next_level(state, levels)
             if not demo:
@@ -236,9 +243,10 @@ def game_loop(
             continue
 
         render(stdscr, state, view)
+        yield 0
 
 
-def title_screen(stdscr: curses.window, view: View, about: str) -> str:
+def title_screen(stdscr: curses.window, view: View, about: str) -> Generator[float, None, str]:
     """Wait on the title screen. Returns "play", "demo" (idle) or "quit"."""
     start = time.monotonic()
     curses.flushinp()
@@ -266,7 +274,7 @@ def title_screen(stdscr: curses.window, view: View, about: str) -> str:
             stdscr.refresh()
         else:
             render_title(stdscr, view, int(elapsed * 8), about)
-        time.sleep(0.05)
+        yield 0.05
 
 
 @dataclass
@@ -284,7 +292,7 @@ class Session:
         return create_game(self.levels[0], speed=SPEED_PRESETS[self.speed](), lives=self.lives, ghost_count=self.ghosts)
 
 
-def run_session(stdscr: curses.window, session: Session, sound: SoundEngine, view: View, start_demo: bool) -> None:
+def run_session(stdscr: curses.window, session: Session, sound: SoundEngine, view: View, start_demo: bool) -> Frames:
     """Title screen, games and demos until the player quits."""
     stdscr.nodelay(True)
     stdscr.keypad(True)
@@ -295,18 +303,18 @@ def run_session(stdscr: curses.window, session: Session, sound: SoundEngine, vie
 
     while True:
         if choice == "title":
-            choice = title_screen(stdscr, view, about)
+            choice = yield from title_screen(stdscr, view, about)
         if choice == "quit":
             return
         if choice == "demo":
-            _, ended = game_loop(stdscr, session.new_game(), sound, session.levels, view, demo=True)
+            _, ended = yield from game_loop(stdscr, session.new_game(), sound, session.levels, view, demo=True)
             choice = {"quit": "quit", "interrupted": "play"}.get(ended, "title")
             continue
 
         # A real game.
         sound.play("start")
         view.overlay = None
-        final, ended = game_loop(stdscr, session.new_game(), sound, session.levels, view)
+        final, ended = yield from game_loop(stdscr, session.new_game(), sound, session.levels, view)
         place = record_score(session.maze_name, final.score, final.level)
         session.results.append((final.score, final.level, place))
         view.best = max(view.best, final.score)
@@ -398,7 +406,7 @@ def main() -> None:
     def run(stdscr: curses.window) -> None:
         if hasattr(curses, "set_escdelay"):
             curses.set_escdelay(25)  # make Esc respond at once
-        run_session(stdscr, session, sound, view, start_demo=args.demo)
+        drive(run_session(stdscr, session, sound, view, start_demo=args.demo))
 
     curses.wrapper(run)
     for score, level, place in session.results:
