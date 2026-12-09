@@ -167,6 +167,10 @@ to PyPI with twine and attach all three to a GitHub release.
   while the rewrite caught up, then removed; it remains in the git
   history and in MyMan's own sources linked below.
 
+## How it is made
+
+Michael Borck directs the work on Glomph Maze. Generative AI models were used all through it, for planning the move from MyMan's C to Python, for trying out versions, and for writing most of the Python, the tests and the text. He reviews and approves what is released. [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) names the tools.
+
 ## Credits and licence
 
 Code is under the MIT licence, the same terms as MyMan's (its README
