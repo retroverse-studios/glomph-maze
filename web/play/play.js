@@ -76,6 +76,10 @@ function drawBox(x, y, w, h, packed) {
 function drawRow(row, json) {
   const { cw, ch } = grid;
   const y = row * ch;
+  ctx.save(); // keep to this row: a stray edge in the next one would not be wiped
+  ctx.beginPath();
+  ctx.rect(0, y, grid.cols * cw, ch);
+  ctx.clip();
   ctx.fillStyle = "#000";
   ctx.fillRect(0, y, grid.cols * cw, ch);
   let x = 0;
@@ -106,6 +110,7 @@ function drawRow(row, json) {
       x += 1;
     }
   }
+  ctx.restore();
 }
 
 // Fit the character grid to the window: cells are twice as tall as wide,
@@ -205,14 +210,16 @@ const SCORES_FILE = "/home/pyodide/glomph-scores.json";
 const SCORES_KEY = "glomph-maze-scores";
 
 function loadScores() {
-  const saved = localStorage.getItem(SCORES_KEY);
-  if (saved) py.FS.writeFile(SCORES_FILE, saved);
+  try {
+    const saved = localStorage.getItem(SCORES_KEY);
+    if (saved) py.FS.writeFile(SCORES_FILE, saved);
+  } catch { /* the browser keeps nothing for this page */ }
 }
 
 function saveScores() {
   try {
     localStorage.setItem(SCORES_KEY, py.FS.readFile(SCORES_FILE, { encoding: "utf8" }));
-  } catch { /* no scores yet */ }
+  } catch { /* no scores yet, or nowhere to keep them */ }
 }
 
 // ── Running the game ────────────────────────────────────────────────────
