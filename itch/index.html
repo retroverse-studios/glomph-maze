@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Glomph Maze</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="play.css">
+<style>
+  html, body { overflow: hidden; }
+  main { overflow: hidden; }
+  .bar { gap: 6px 8px; padding: 6px 8px; }
+  .bar button { background: #111; color: var(--fg); border: 1px solid #333; font: inherit; min-height: 30px; padding: 0 10px; cursor: pointer; }
+  .bar button:hover, .bar button:focus-visible { border-color: var(--accent); }
+  .bar .pick { margin-right: auto; }
+  .touch { display: none; }
+  @media (pointer: coarse) { .touch { display: block; } .typed { display: none; } .bar button { min-height: 38px; } }
+  @media (max-width: 640px) { .bar .pick { width: 100%; } .bar .pick select { flex: 1; max-width: none; min-height: 34px; } .bar button { flex: 1; padding: 0 4px; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <label class="pick">Maze
+    <select id="maze" disabled><option>loading&hellip;</option></select>
+  </label>
+  <button type="button" data-key="p">Pause</button>
+  <button type="button" data-key="z">Size</button>
+  <button type="button" data-key="m">Sound</button>
+  <button type="button" data-key="?">Help</button>
+</header>
+<main id="stage">
+  <canvas id="screen" tabindex="0" aria-label="Glomph Maze game screen"></canvas>
+  <div id="status" role="status">
+    <p class="title">GLOMPH MAZE</p>
+    <p class="typed">Arrows or WASD to move.</p>
+    <p class="touch">Swipe to move. Tap to start.</p>
+    <p id="status-text">Loading Python&hellip;</p>
+  </div>
+</main>
+<script src="pyodide/pyodide.js"></script>
+<script>
+// Python comes from this folder. A host may send its two big files without
+// their proper types, and the browser then refuses them, so give the types here.
+const start = loadPyodide;
+window.loadPyodide = async () => {
+  const plainFetch = window.fetch;
+  window.fetch = async (what, options) => {
+    const reply = await plainFetch(what, options);
+    return reply.ok && String(what.url || what).endsWith(".wasm")
+      ? new Response(reply.body, { headers: { "Content-Type": "application/wasm" } }) : reply;
+  };
+  const code = await (await plainFetch("pyodide/pyodide.asm.mjs")).text();
+  const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+  const createPyodideModule = (await import(url)).default;
+  return start({ indexURL: new URL("pyodide/", location.href).href, createPyodideModule });
+};
+</script>
+<script src="play.js"></script>
+<script>
+document.querySelectorAll("[data-key]").forEach((button) => button.addEventListener("click", () => {
+  if (session) sendKey(button.dataset.key.charCodeAt(0));
+  canvas.focus();
+}));
+</script>
+</body>
+</html>

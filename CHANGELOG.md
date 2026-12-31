@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Browser version: no more thin coloured streaks behind the ghosts and
+  the hero, and it still starts when the browser will not keep scores.
+- A page, cover and screenshots for itch.io (`tools/itch.py`).
+- AI-USE.md says how AI was used.
+
 ## 1.0.1 - 2026-12-08
 
 - Project links point to https://glomph-maze.retroverse.studio/.

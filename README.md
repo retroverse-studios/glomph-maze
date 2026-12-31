@@ -154,6 +154,10 @@ Releases: `python -m build && python tools/build_pyz.py` makes the
 wheel, the source archive and `dist/glomph.pyz`; upload the first two
 to PyPI with twine and attach all three to a GitHub release.
 
+The itch.io page: `python tools/itch.py`, after a release build, makes
+the zip to upload, the cover and the screenshots in `build/itch`. The
+page in the zip is `itch/index.html`, with the website's own player.
+
 ## History
 
 - **1998**: MyMan by Benjamin C. Wiley Sittler, a public-domain ncurses
@@ -167,9 +171,9 @@ to PyPI with twine and attach all three to a GitHub release.
   while the rewrite caught up, then removed; it remains in the git
   history and in MyMan's own sources linked below.
 
-## How it is made
+## Who made this, and how
 
-Michael Borck directs the work on Glomph Maze. Generative AI models were used all through it, for planning the move from MyMan's C to Python, for trying out versions, and for writing most of the Python, the tests and the text. He reviews and approves what is released. [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) names the tools.
+Benjamin C. Wiley Sittler wrote MyMan, and its mazes and tiles are the ones you play. Michael Borck directs the work on Glomph Maze, and reviews and approves what is released. Generative AI models wrote most of the Python, the tests and the text. [AI-USE.md](AI-USE.md) has the full account.
 
 ## Credits and licence
 
