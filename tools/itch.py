@@ -62,8 +62,18 @@ def pyodide_file(name: str) -> bytes:
     path = CACHE / name
     if not path.exists():
         CACHE.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE}/full/{name}") as reply:
-            path.write_bytes(reply.read())
+        url = f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE}/full/{name}"
+        for go in range(1, 5):  # a slow line can stall: give up after 20 quiet seconds and ask again
+            print(f"fetching {name}, try {go}", flush=True)
+            try:
+                with urllib.request.urlopen(url, timeout=20) as reply:
+                    data = reply.read()
+                break
+            except OSError as error:
+                print(f"  {error}")
+        else:
+            sys.exit(f"Could not fetch {url}. Try again on a better connection.")
+        path.write_bytes(data)
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != PYODIDE_FILES[name]:
         sys.exit(f"{path} is not the file this was tested with. Delete it and try again.")
